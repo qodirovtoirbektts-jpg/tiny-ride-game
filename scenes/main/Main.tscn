@@ -1,0 +1,45 @@
+[gd_scene load_steps=12 format=3]
+
+[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="PackedScene" path="res://scenes/world/GameWorld.tscn" id="2_world"]
+[ext_resource type="PackedScene" path="res://scenes/ui/MainMenu.tscn" id="3_menu"]
+[ext_resource type="PackedScene" path="res://scenes/ui/GameplayHUD.tscn" id="4_hud"]
+[ext_resource type="PackedScene" path="res://scenes/ui/PauseModal.tscn" id="5_pause"]
+[ext_resource type="PackedScene" path="res://scenes/ui/GameOverModal.tscn" id="6_go"]
+[ext_resource type="PackedScene" path="res://scenes/ui/ShopModal.tscn" id="7_shop"]
+[ext_resource type="PackedScene" path="res://scenes/ui/LeaderboardModal.tscn" id="8_lb"]
+[ext_resource type="PackedScene" path="res://scenes/ui/SettingsModal.tscn" id="9_set"]
+[ext_resource type="PackedScene" path="res://scenes/ui/AdOverlay.tscn" id="10_ad"]
+[ext_resource type="PackedScene" path="res://scenes/ui/DebugOverlay.tscn" id="11_dbg"]
+
+[node name="Main" type="Node"]
+script = ExtResource("1_main")
+
+[node name="GameWorld" parent="." instance=ExtResource("2_world")]
+
+[node name="UILayer" type="CanvasLayer" parent="."]
+layer = 10
+
+[node name="MainMenu" parent="UILayer" instance=ExtResource("3_menu")]
+
+[node name="GameplayHUD" parent="UILayer" instance=ExtResource("4_hud")]
+visible = false
+
+[node name="PauseModal" parent="UILayer" instance=ExtResource("5_pause")]
+visible = false
+
+[node name="GameOverModal" parent="UILayer" instance=ExtResource("6_go")]
+visible = false
+
+[node name="ShopModal" parent="UILayer" instance=ExtResource("7_shop")]
+visible = false
+
+[node name="LeaderboardModal" parent="UILayer" instance=ExtResource("8_lb")]
+visible = false
+
+[node name="SettingsModal" parent="UILayer" instance=ExtResource("9_set")]
+visible = false
+
+[node name="AdOverlay" parent="." instance=ExtResource("10_ad")]
+
+[node name="DebugOverlay" parent="." instance=ExtResource("11_dbg")]

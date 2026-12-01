@@ -1,0 +1,7 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/ad_overlay.gd" id="1_ad"]
+
+[node name="AdOverlay" type="CanvasLayer"]
+layer = 50
+script = ExtResource("1_ad")

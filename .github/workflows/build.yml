@@ -1,0 +1,155 @@
+name: Build Tiny Ride (Android & Web)
+
+on:
+  push:
+    branches: ["main", "master"]
+    tags: ["v*"]
+  pull_request:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+env:
+  GODOT_VERSION: 4.3-stable
+  EXPORT_NAME: TinyRide
+
+jobs:
+  test:
+    name: Headless QA & Script Audit
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify GDScript modular size (< 250 lines)
+        run: |
+          over=0
+          while IFS= read -r -d '' file; do
+            lines=$(wc -l < "$file")
+            if [ "$lines" -ge 250 ]; then
+              echo "ERROR: $file has $lines lines (limit < 250)"
+              over=1
+            fi
+          done < <(find scripts -name '*.gd' -print0)
+          exit $over
+
+      - name: Run Automated Godot Test Suite
+        run: |
+          godot --headless --path . --script res://tests/test_suite.gd
+          godot --headless --path . --quit
+
+  build-web:
+    name: Web Export
+    needs: test
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Export Templates
+        run: |
+          if [ "$HOME" != "/root" ] && [ -d /root/.local/share/godot/export_templates ]; then
+            mkdir -p "$HOME/.local/share/godot/export_templates/"
+            cp -r /root/.local/share/godot/export_templates/* "$HOME/.local/share/godot/export_templates/"
+          fi
+
+      - name: Build Web
+        run: |
+          mkdir -p build/web
+          godot --headless --verbose --export-release "Web" build/web/index.html
+          cp web/privacy.html build/web/privacy.html
+          (cd build/web && zip -rq "../${EXPORT_NAME}_Web.zip" .)
+
+      - name: Upload Web Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-build
+          path: |
+            build/web
+            build/${{ env.EXPORT_NAME }}_Web.zip
+
+  build-android:
+    name: Android Export (APK & AAB)
+    needs: test
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Templates & Android Config
+        run: |
+          if [ "$HOME" != "/root" ]; then
+            if [ -d /root/.local/share/godot/export_templates ]; then
+              mkdir -p "$HOME/.local/share/godot/export_templates/"
+              cp -r /root/.local/share/godot/export_templates/* "$HOME/.local/share/godot/export_templates/"
+            fi
+            if [ -d /root/.config/godot ]; then
+              mkdir -p "$HOME/.config/godot/"
+              cp -r /root/.config/godot/* "$HOME/.config/godot/"
+            fi
+            if [ -d /root/.android ]; then
+              mkdir -p "$HOME/.android/"
+              cp -r /root/.android/* "$HOME/.android/"
+            fi
+          fi
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkey -v -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Build Android APK & AAB
+        run: |
+          mkdir -p build/android
+          godot --headless --verbose --export-debug "Android APK" "build/android/${EXPORT_NAME}.apk"
+          godot --headless --verbose --export-release "Android" "build/android/${EXPORT_NAME}.aab"
+          AAB_BYTES=$(stat -c%s "build/android/${EXPORT_NAME}.aab")
+          echo "AAB size bytes: $AAB_BYTES"
+          if [ "$AAB_BYTES" -gt 36700160 ]; then
+            echo "ERROR: AAB exceeds 35 MB limit!"
+            exit 1
+          fi
+
+      - name: Upload Android Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-builds
+          path: build/android/
+
+  release:
+    name: Create GitHub Release
+    needs: [build-web, build-android]
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Web Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-build
+          path: release_files
+
+      - name: Download Android Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: android-builds
+          path: release_files
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('build-{0}', github.run_number) }}
+          name: Tiny Ride (${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('Build #{0}', github.run_number) }})
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+          files: |
+            release_files/${{ env.EXPORT_NAME }}_Web.zip
+            release_files/${{ env.EXPORT_NAME }}.apk
+            release_files/${{ env.EXPORT_NAME }}.aab

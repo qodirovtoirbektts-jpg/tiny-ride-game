@@ -1,0 +1,24 @@
+# Godot 4 cache and local user files
+.godot/
+*.translation
+*.import
+
+# Build artifacts and exports
+build/
+*.apk
+*.aab
+*.pck
+*.wasm
+
+# Signing keys and private secrets
+*.keystore
+*.jks
+*.p12
+.env
+.env.*
+supabase/.temp/
+
+# Deployment CLI folders & OS junk
+.vercel/
+.DS_Store
+Thumbs.db

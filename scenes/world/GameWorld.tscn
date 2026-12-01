@@ -1,0 +1,18 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/game_world.gd" id="1_world"]
+[ext_resource type="Script" path="res://scripts/world/parallax_backdrop.gd" id="2_bg"]
+[ext_resource type="Script" path="res://scripts/world/terrain_generator.gd" id="3_gen"]
+[ext_resource type="Script" path="res://scripts/world/game_camera.gd" id="4_cam"]
+
+[node name="GameWorld" type="Node2D"]
+script = ExtResource("1_world")
+
+[node name="ParallaxBackdrop" type="CanvasLayer" parent="."]
+script = ExtResource("2_bg")
+
+[node name="TerrainGenerator" type="Node2D" parent="."]
+script = ExtResource("3_gen")
+
+[node name="GameCamera" type="Camera2D" parent="."]
+script = ExtResource("4_cam")

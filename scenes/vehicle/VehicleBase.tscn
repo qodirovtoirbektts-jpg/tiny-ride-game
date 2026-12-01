@@ -1,0 +1,170 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/vehicle/vehicle_base.gd" id="1_base"]
+[ext_resource type="Script" path="res://scripts/vehicle/vehicle_visual.gd" id="2_body"]
+[ext_resource type="Script" path="res://scripts/vehicle/wheel_visual.gd" id="3_wheel"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_chassis"]
+size = Vector2(126, 36)
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_roof"]
+size = Vector2(70, 16)
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_hub"]
+radius = 4.0
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_wheel"]
+radius = 22.0
+
+[node name="VehicleBase" type="Node2D"]
+script = ExtResource("1_base")
+
+[node name="Chassis" type="RigidBody2D" parent="."]
+collision_layer = 2
+collision_mask = 1
+continuous_cd = 1
+can_sleep = false
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Chassis"]
+shape = SubResource("RectangleShape2D_chassis")
+
+[node name="BodyVisual" type="Node2D" parent="Chassis"]
+script = ExtResource("2_body")
+
+[node name="RoofSensor" type="Area2D" parent="Chassis"]
+position = Vector2(0, -30)
+collision_layer = 16
+collision_mask = 1
+monitoring = true
+monitorable = false
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Chassis/RoofSensor"]
+shape = SubResource("RectangleShape2D_roof")
+
+[node name="NitroParticles" type="CPUParticles2D" parent="Chassis"]
+position = Vector2(-72, 6)
+emitting = false
+amount = 24
+lifetime = 0.28
+direction = Vector2(-1, 0)
+spread = 18.0
+gravity = Vector2(0, -40)
+initial_velocity_min = 140.0
+initial_velocity_max = 260.0
+scale_amount_min = 4.0
+scale_amount_max = 8.0
+color = Color(0.25, 0.78, 1, 1)
+
+[node name="SparkParticles" type="CPUParticles2D" parent="Chassis"]
+position = Vector2(0, -10)
+emitting = false
+one_shot = true
+explosiveness = 0.92
+amount = 22
+lifetime = 0.55
+direction = Vector2(0, -1)
+spread = 160.0
+gravity = Vector2(0, 420)
+initial_velocity_min = 160.0
+initial_velocity_max = 310.0
+scale_amount_min = 3.5
+scale_amount_max = 7.0
+color = Color(1, 0.85, 0.2, 1)
+
+[node name="RearHub" type="RigidBody2D" parent="."]
+position = Vector2(-42, 24)
+collision_layer = 0
+collision_mask = 0
+mass = 0.15
+can_sleep = false
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="RearHub"]
+shape = SubResource("CircleShape2D_hub")
+
+[node name="FrontHub" type="RigidBody2D" parent="."]
+position = Vector2(42, 24)
+collision_layer = 0
+collision_mask = 0
+mass = 0.15
+can_sleep = false
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="FrontHub"]
+shape = SubResource("CircleShape2D_hub")
+
+[node name="RearWheel" type="RigidBody2D" parent="."]
+position = Vector2(-42, 24)
+collision_layer = 4
+collision_mask = 1
+continuous_cd = 1
+can_sleep = false
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="RearWheel"]
+shape = SubResource("CircleShape2D_wheel")
+
+[node name="WheelVisual" type="Node2D" parent="RearWheel"]
+script = ExtResource("3_wheel")
+
+[node name="FrontWheel" type="RigidBody2D" parent="."]
+position = Vector2(42, 24)
+collision_layer = 4
+collision_mask = 1
+continuous_cd = 1
+can_sleep = false
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="FrontWheel"]
+shape = SubResource("CircleShape2D_wheel")
+
+[node name="WheelVisual" type="Node2D" parent="FrontWheel"]
+script = ExtResource("3_wheel")
+
+[node name="RearGroove" type="GrooveJoint2D" parent="."]
+position = Vector2(-42, 4)
+node_a = NodePath("../Chassis")
+node_b = NodePath("../RearHub")
+length = 34.0
+initial_offset = 20.0
+
+[node name="FrontGroove" type="GrooveJoint2D" parent="."]
+position = Vector2(42, 4)
+node_a = NodePath("../Chassis")
+node_b = NodePath("../FrontHub")
+length = 34.0
+initial_offset = 20.0
+
+[node name="RearSpring" type="DampedSpringJoint2D" parent="."]
+position = Vector2(-42, -4)
+node_a = NodePath("../Chassis")
+node_b = NodePath("../RearHub")
+length = 28.0
+rest_length = 28.0
+stiffness = 560.0
+damping = 24.0
+
+[node name="FrontSpring" type="DampedSpringJoint2D" parent="."]
+position = Vector2(42, -4)
+node_a = NodePath("../Chassis")
+node_b = NodePath("../FrontHub")
+length = 28.0
+rest_length = 28.0
+stiffness = 560.0
+damping = 24.0
+
+[node name="RearPin" type="PinJoint2D" parent="."]
+position = Vector2(-42, 24)
+node_a = NodePath("../RearHub")
+node_b = NodePath("../RearWheel")
+softness = 0.05
+
+[node name="FrontPin" type="PinJoint2D" parent="."]
+position = Vector2(42, 24)
+node_a = NodePath("../FrontHub")
+node_b = NodePath("../FrontWheel")
+softness = 0.05
+
+[node name="GroundRayRear" type="RayCast2D" parent="."]
+target_position = Vector2(0, 34)
+collision_mask = 1
+
+[node name="GroundRayFront" type="RayCast2D" parent="."]
+target_position = Vector2(0, 34)
+collision_mask = 1
