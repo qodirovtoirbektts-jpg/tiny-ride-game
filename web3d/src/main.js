@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { VEHICLE_ORDER, getBiomeAtDistance } from './config/catalog.js';
 import { saveManager } from './core/saveManager.js';
 import { backendService } from './core/backendService.js';
@@ -20,6 +24,281 @@ const STATE = {
   GAME_OVER: 'GAME_OVER',
 };
 
+const SMOKE_POOL_SIZE = 96;
+const CLOD_POOL_SIZE = 110;
+
+/**
+ * Pooled camera-facing billboard smoke/plume emitter (exhaust puffs, nitro trails & tire dust).
+ */
+class BillboardSmokePool {
+  constructor(scene) {
+    this.scene = scene;
+    this.geo = new THREE.PlaneGeometry(1, 1);
+    this.tex = this._createSmokeTexture();
+
+    this.alphas = new Float32Array(SMOKE_POOL_SIZE);
+    this.colors = new Float32Array(SMOKE_POOL_SIZE * 3);
+    this.alphaAttr = new THREE.InstancedBufferAttribute(this.alphas, 1);
+    this.alphaAttr.setUsage(THREE.DynamicDrawUsage);
+    this.colorAttr = new THREE.InstancedBufferAttribute(this.colors, 3);
+    this.colorAttr.setUsage(THREE.DynamicDrawUsage);
+    this.geo.setAttribute('aAlpha', this.alphaAttr);
+    this.geo.setAttribute('aColor', this.colorAttr);
+
+    this.mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: { uMap: { value: this.tex } },
+      vertexShader: `
+        attribute float aAlpha;
+        attribute vec3 aColor;
+        varying vec2 vUv;
+        varying float vAlpha;
+        varying vec3 vColor;
+        void main() {
+          vUv = uv;
+          vAlpha = aAlpha;
+          vColor = aColor;
+          vec4 mvPos = vec4(position, 1.0);
+          #ifdef USE_INSTANCING
+            mvPos = instanceMatrix * mvPos;
+          #endif
+          gl_Position = projectionMatrix * modelViewMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uMap;
+        varying vec2 vUv;
+        varying float vAlpha;
+        varying vec3 vColor;
+        void main() {
+          if (vAlpha <= 0.004) discard;
+          vec4 texel = texture2D(uMap, vUv);
+          float a = texel.a * vAlpha;
+          if (a <= 0.004) discard;
+          gl_FragColor = vec4(vColor * texel.rgb, a);
+        }
+      `,
+    });
+
+    this.mesh = new THREE.InstancedMesh(this.geo, this.mat, SMOKE_POOL_SIZE);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.frustumCulled = false;
+    scene.add(this.mesh);
+
+    this.cursor = 0;
+    this._dummy = new THREE.Object3D();
+    this.items = [];
+    for (let i = 0; i < SMOKE_POOL_SIZE; i++) {
+      this.items.push({
+        active: false, x: 0, y: -999, z: 0, vx: 0, vy: 0, vz: 0,
+        life: 0, maxLife: 0.5, startScale: 0.2, endScale: 1.0, baseAlpha: 0.5, rot: 0,
+      });
+    }
+    this.reset();
+  }
+
+  _createSmokeTexture() {
+    if (typeof document === 'undefined' || !document.createElement) {
+      const dt = new THREE.DataTexture(new Uint8Array([255, 255, 255, 180]), 1, 1);
+      dt.needsUpdate = true;
+      return dt;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const grad = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+      grad.addColorStop(0.0, 'rgba(255,255,255,0.95)');
+      grad.addColorStop(0.45, 'rgba(245,245,245,0.58)');
+      grad.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 64, 64);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  reset() {
+    this.cursor = 0;
+    this._dummy.position.set(0, -999, 0);
+    this._dummy.scale.set(0, 0, 0);
+    this._dummy.updateMatrix();
+    for (let i = 0; i < SMOKE_POOL_SIZE; i++) {
+      this.items[i].active = false;
+      this.alphas[i] = 0;
+      this.mesh.setMatrixAt(i, this._dummy.matrix);
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.alphaAttr.needsUpdate = true;
+  }
+
+  emit(x, y, z, vx, vy, vz, r, g, b, startScale, endScale, baseAlpha, life) {
+    const idx = this.cursor;
+    this.cursor = (this.cursor + 1) % SMOKE_POOL_SIZE;
+    const p = this.items[idx];
+    p.active = true;
+    p.x = x; p.y = y; p.z = z;
+    p.vx = vx; p.vy = vy; p.vz = vz;
+    p.life = life;
+    p.maxLife = life;
+    p.startScale = startScale;
+    p.endScale = endScale;
+    p.baseAlpha = baseAlpha;
+    p.rot = Math.random() * Math.PI * 2;
+    this.colors[idx * 3] = r;
+    this.colors[idx * 3 + 1] = g;
+    this.colors[idx * 3 + 2] = b;
+    this.colorAttr.needsUpdate = true;
+  }
+
+  update(dt, camera) {
+    let anyDirty = false;
+    for (let i = 0; i < SMOKE_POOL_SIZE; i++) {
+      const p = this.items[i];
+      if (!p.active) continue;
+      anyDirty = true;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.active = false;
+        this.alphas[i] = 0;
+        this._dummy.scale.set(0, 0, 0);
+      } else {
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+        p.vx *= Math.exp(-2.2 * dt);
+        p.vz *= Math.exp(-2.2 * dt);
+        p.vy += 0.9 * dt;
+        const progress = 1 - p.life / p.maxLife;
+        const s = p.startScale + (p.endScale - p.startScale) * progress;
+        this.alphas[i] = p.baseAlpha * Math.min(1, progress * 6) * Math.pow(1 - progress, 1.35);
+        this._dummy.position.set(p.x, p.y, p.z);
+        this._dummy.quaternion.copy(camera.quaternion);
+        this._dummy.rotateZ(p.rot + progress * 0.8);
+        this._dummy.scale.set(s, s, 1);
+      }
+      this._dummy.updateMatrix();
+      this.mesh.setMatrixAt(i, this._dummy.matrix);
+    }
+    if (anyDirty) {
+      this.mesh.instanceMatrix.needsUpdate = true;
+      this.alphaAttr.needsUpdate = true;
+    }
+  }
+
+  dispose() {
+    this.scene.remove(this.mesh);
+    this.geo.dispose();
+    this.mat.dispose();
+    this.tex.dispose();
+  }
+}
+
+/**
+ * Pooled ballistic 3D dirt clods, gravel pebbles, and sparks ejected from spinning tires/exhaust.
+ */
+class DirtClodPool {
+  constructor(scene) {
+    this.scene = scene;
+    this.geo = new THREE.DodecahedronGeometry(0.085, 0);
+    this.mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.92, metalness: 0.06 });
+    this.mesh = new THREE.InstancedMesh(this.geo, this.mat, CLOD_POOL_SIZE);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.castShadow = true;
+    this.mesh.frustumCulled = false;
+    scene.add(this.mesh);
+
+    this.cursor = 0;
+    this._dummy = new THREE.Object3D();
+    this._tmpColor = new THREE.Color();
+    this.items = [];
+    for (let i = 0; i < CLOD_POOL_SIZE; i++) {
+      this.items.push({
+        active: false, x: 0, y: -999, z: 0, vx: 0, vy: 0, vz: 0,
+        rx: 0, ry: 0, life: 0, maxLife: 0.6, scale: 1,
+      });
+    }
+    this.reset();
+  }
+
+  reset() {
+    this.cursor = 0;
+    this._dummy.position.set(0, -999, 0);
+    this._dummy.scale.set(0, 0, 0);
+    this._dummy.updateMatrix();
+    for (let i = 0; i < CLOD_POOL_SIZE; i++) {
+      this.items[i].active = false;
+      this.mesh.setMatrixAt(i, this._dummy.matrix);
+      this.mesh.setColorAt(i, this._tmpColor.set('#5a3e28'));
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+  }
+
+  emit(x, y, z, vx, vy, vz, colorHex, scale = 1.0, life = 0.65) {
+    const idx = this.cursor;
+    this.cursor = (this.cursor + 1) % CLOD_POOL_SIZE;
+    const p = this.items[idx];
+    p.active = true;
+    p.x = x; p.y = y; p.z = z;
+    p.vx = vx; p.vy = vy; p.vz = vz;
+    p.rx = Math.random() * Math.PI;
+    p.ry = Math.random() * Math.PI;
+    p.life = life;
+    p.maxLife = life;
+    p.scale = scale;
+    this.mesh.setColorAt(idx, this._tmpColor.set(colorHex));
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+  }
+
+  update(dt, terrain) {
+    let anyDirty = false;
+    for (let i = 0; i < CLOD_POOL_SIZE; i++) {
+      const p = this.items[i];
+      if (!p.active) continue;
+      anyDirty = true;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.active = false;
+        this._dummy.scale.set(0, 0, 0);
+      } else {
+        p.vy -= 20.5 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+        p.rx += 10 * dt;
+        p.ry += 8 * dt;
+        if (terrain) {
+          const gy = terrain.sampleHeight(p.x, p.z) + 0.04;
+          if (p.y < gy && p.vy < 0) {
+            p.y = gy;
+            p.vy = -p.vy * 0.25;
+            p.vx *= 0.55;
+            p.vz *= 0.55;
+          }
+        }
+        const fade = Math.min(1, (p.life / p.maxLife) * 2.2);
+        const s = p.scale * fade;
+        this._dummy.position.set(p.x, p.y, p.z);
+        this._dummy.rotation.set(p.rx, p.ry, 0);
+        this._dummy.scale.set(s, s * 0.85, s * 1.15);
+      }
+      this._dummy.updateMatrix();
+      this.mesh.setMatrixAt(i, this._dummy.matrix);
+    }
+    if (anyDirty) this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  dispose() {
+    this.scene.remove(this.mesh);
+    this.geo.dispose();
+    this.mat.dispose();
+  }
+}
+
 class TinyRide3DApp {
   constructor() {
     this.canvas = document.getElementById('scene-canvas');
@@ -32,6 +311,8 @@ class TinyRide3DApp {
     this.terrain = new TerrainSystem(this.scene);
     this.dust = new DustParticleSystem(this.scene);
     this.skids = new SkidMarkSystem(this.scene);
+    this.smokePool = new BillboardSmokePool(this.scene);
+    this.clodPool = new DirtClodPool(this.scene);
     this.physics = new VehiclePhysics();
     this.camCtrl = new CameraController(this.camera);
 
@@ -48,8 +329,11 @@ class TinyRide3DApp {
     this.totalTime = 0;
     this.lastBiomeId = 'valley';
     this._skidTimer = 0;
+    this._exhaustVfxTimer = 0;
+    this._clodVfxTimer = 0;
     this._nitroHapticTimer = 0;
     this._skidNormal = new THREE.Vector3(0, 1, 0);
+    this._tmpExPos = new THREE.Vector3();
 
     this.ui = new HudUi(this.uiRoot, this.shell, this.vignette, {
       onCycleVehicle: (dir) => this._cycleMenuVehicle(dir),
@@ -66,11 +350,98 @@ class TinyRide3DApp {
 
     this._setupResize();
     document.addEventListener('visibilitychange', () => webAudio.refreshMusic());
+    window.addEventListener('beforeunload', () => this.dispose());
     this._enterMenu();
     backendService.fetchRemoteConfig();
 
     this._lastFrame = performance.now();
     requestAnimationFrame((now) => this._frame(now));
+  }
+
+  _buildProceduralEnvMap() {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    pmrem.compileEquirectangularShader();
+
+    const envScene = new THREE.Scene();
+    const skyGeo = new THREE.SphereGeometry(40, 24, 16);
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        uTop: { value: new THREE.Color('#1d6fd8') },
+        uMid: { value: new THREE.Color('#9ad7fa') },
+        uHorizon: { value: new THREE.Color('#ffe5b8') },
+        uGround: { value: new THREE.Color('#3b522c') },
+      },
+      vertexShader: `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uTop;
+        uniform vec3 uMid;
+        uniform vec3 uHorizon;
+        uniform vec3 uGround;
+        varying vec3 vWorldPos;
+        void main() {
+          vec3 dir = normalize(vWorldPos);
+          float h = dir.y;
+          vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.32, h));
+          col = mix(col, uTop, smoothstep(0.28, 0.92, h));
+          col = mix(uGround, col, smoothstep(-0.18, 0.03, h));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const skyMesh = new THREE.Mesh(skyGeo, skyMat);
+    envScene.add(skyMesh);
+
+    // Warm HDR sun disc + bright softbox clouds for crisp chrome & clearcoat highlights
+    const sunGeo = new THREE.CircleGeometry(5.2, 24);
+    const sunMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#fff5cf').multiplyScalar(4.2),
+      side: THREE.DoubleSide,
+    });
+    const sunDisc = new THREE.Mesh(sunGeo, sunMat);
+    sunDisc.position.set(18, 28, 16);
+    sunDisc.lookAt(0, 0, 0);
+    envScene.add(sunDisc);
+
+    const bounceGeo = new THREE.PlaneGeometry(28, 12);
+    const bounceMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#e3f2fd').multiplyScalar(1.6),
+      side: THREE.DoubleSide,
+    });
+    const bouncePanel = new THREE.Mesh(bounceGeo, bounceMat);
+    bouncePanel.position.set(-18, 14, -14);
+    bouncePanel.lookAt(0, 0, 0);
+    envScene.add(bouncePanel);
+
+    const envRT = pmrem.fromScene(envScene, 0.04);
+    this.scene.environment = envRT.texture;
+    if ('environmentIntensity' in this.scene) {
+      this.scene.environmentIntensity = 0.88;
+    }
+
+    skyGeo.dispose();
+    skyMat.dispose();
+    sunGeo.dispose();
+    sunMat.dispose();
+    bounceGeo.dispose();
+    bounceMat.dispose();
+    pmrem.dispose();
+
+    return envRT;
+  }
+
+  _getTargetPixelRatio() {
+    const isCoarse = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+    const maxDpr = isCoarse ? 1.5 : 2;
+    return Math.min(window.devicePixelRatio || 1, maxDpr);
   }
 
   _initRendererAndScene() {
@@ -79,53 +450,116 @@ class TinyRide3DApp {
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const pixelRatio = this._getTargetPixelRatio();
+    this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.15;
+    this._useComposer = true;
+    this._slowFrameStreak = 0;
 
     this.scene = new THREE.Scene();
     this.skyColor = new THREE.Color('#8fd3f4');
-    this.hemiTargetColor = new THREE.Color('#b3e5fc');
+    this.hemiTargetColor = new THREE.Color('#87ceeb');
     this.scene.background = this.skyColor.clone();
-    this.scene.fog = new THREE.FogExp2('#8fd3f4', 0.0085);
+    this.scene.fog = new THREE.FogExp2('#8fd3f4', 0.0078);
+
+    this._envRT = this._buildProceduralEnvMap();
 
     this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.14, 240);
 
-    // Rich outdoor lighting + environmental hemisphere bounce + crisp Directional Sun shadows
-    this.hemiLight = new THREE.HemisphereLight('#b3e5fc', '#4e6048', 0.85);
+    // Rich sunlit outdoor sky/ground bounce + high-res PCFSoftShadowMap key sun light
+    this.hemiLight = new THREE.HemisphereLight('#87ceeb', '#4a6b36', 0.88);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight('#fff8e1', 2.25);
+    this.sunLight = new THREE.DirectionalLight('#fff4dc', 2.45);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 90;
-    const d = 24;
+    this.sunLight.shadow.camera.far = 96;
+    const d = 26;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.bias = -0.0004;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
+    this._shadowFocus = new THREE.Vector3(0, 1, 2);
 
-    // Soft opposite fill light so metallic paint & suspension undersides look crisp
-    this.fillLight = new THREE.DirectionalLight('#b3e5fc', 0.55);
+    // Soft opposite sky fill light so metallic paint & suspension undersides stay readable
+    this.fillLight = new THREE.DirectionalLight('#bfe3ff', 0.58);
     this.fillLight.position.set(-14, 10, -12);
     this.scene.add(this.fillLight);
+
+    // Post-Processing: Render -> High-Threshold Selective Bloom -> ACES Filmic + sRGB OutputPass
+    const w = window.innerWidth;
+    const h = Math.max(1, window.innerHeight);
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.setPixelRatio(pixelRatio);
+    this.composer.setSize(w, h);
+
+    this.renderPass = new RenderPass(this.scene, this.camera);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.45, 0.35, 0.92);
+    this.outputPass = new OutputPass();
+
+    this.composer.addPass(this.renderPass);
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(this.outputPass);
   }
 
   _setupResize() {
-    window.addEventListener('resize', () => {
+    this._onResize = () => {
       const w = window.innerWidth;
       const h = Math.max(1, window.innerHeight);
+      const pr = this._getTargetPixelRatio();
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
+      this.renderer.setPixelRatio(pr);
       this.renderer.setSize(w, h, false);
-    });
+      if (this.composer) {
+        this.composer.setPixelRatio(pr);
+        this.composer.setSize(w, h);
+      }
+    };
+    window.addEventListener('resize', this._onResize);
+  }
+
+  _renderScene(dt = 0.016) {
+    if (this._useComposer && this.composer) {
+      if (dt > 0.032) {
+        this._slowFrameStreak += 1;
+        if (this._slowFrameStreak >= 45 && this.bloomPass) {
+          this.bloomPass.enabled = false;
+          this._useComposer = false;
+        }
+      } else {
+        this._slowFrameStreak = 0;
+      }
+    }
+
+    if (this._useComposer && this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
+  dispose() {
+    if (this._onResize) window.removeEventListener('resize', this._onResize);
+    if (this._envRT) this._envRT.dispose();
+    if (this.bloomPass) this.bloomPass.dispose();
+    if (this.outputPass) this.outputPass.dispose();
+    if (this.renderPass?.dispose) this.renderPass.dispose();
+    if (this.composer) this.composer.dispose();
+    if (this.carModel) this.carModel.dispose();
+    if (this.skids) this.skids.dispose();
+    if (this.smokePool) this.smokePool.dispose();
+    if (this.clodPool) this.clodPool.dispose();
+    if (this.terrain) this.terrain.dispose();
+    if (this.renderer) this.renderer.dispose();
   }
 
   _spawnCarModel(vehicleId) {
@@ -145,11 +579,26 @@ class TinyRide3DApp {
     }
   }
 
+  _clearAllVfx() {
+    this.skids.reset();
+    this.smokePool.reset();
+    this.clodPool.reset();
+    if (this.dust?.particles) {
+      for (let i = 0; i < this.dust.particles.length; i++) {
+        this.dust.particles[i].active = false;
+      }
+      this.dust.update(0.016);
+    }
+    this._skidTimer = 0;
+    this._exhaustVfxTimer = 0;
+    this._clodVfxTimer = 0;
+  }
+
   _enterMenu() {
     this.state = STATE.MENU;
     webAudio.setEngineActive(false);
     webAudio.setMusicActive(true, 0.035);
-    this.skids.reset();
+    this._clearAllVfx();
     this.ui.setCrashEffects(false);
     this.terrain.reset(42);
     this._selectMenuVehicle(saveManager.data.selected_vehicle || 'buggy');
@@ -185,11 +634,10 @@ class TinyRide3DApp {
     this.runCoins = 0;
     this.revivedOnce = false;
     this.lastBiomeId = 'valley';
-    this._skidTimer = 0;
     this._nitroHapticTimer = 0;
 
     this.ui.setCrashEffects(false);
-    this.skids.reset();
+    this._clearAllVfx();
     this.terrain.reset(Math.random() * 5000);
     this.terrain.currentBiomeId = 'valley_01';
     this._spawnCarModel(chosenId);
@@ -300,18 +748,21 @@ class TinyRide3DApp {
     this.hemiLight.color.lerp(this.hemiTargetColor, k * 0.5);
   }
 
-  _emitSkidMarksAndSparks(dt, stepInput) {
+  _emitSkidMarksAndSparks(dt, stepInput, biome) {
     const p = this.physics;
     const s = p.spec;
     const hardBrake = Boolean(stepInput.brake && p.forwardSpeed > 8);
     const sliding = Math.abs(p.latSpeed) > 3.2;
+    const gasActive = Boolean(stepInput.gas && p.fuelSeconds > 0 && !p.isDriverDead);
+    const nitroOn = !p.isDriverDead && p.nitroTimer > 0;
     const rearGrounded = p.wheelGround[2] || p.wheelGround[3];
     const frontGrounded = p.wheelGround[0] || p.wheelGround[1];
 
+    // 1. High-Contrast Compressed-Soil Skid Marks & Hard-Brake Sparks
     if ((sliding || hardBrake) && (rearGrounded || (hardBrake && frontGrounded))) {
       this._skidTimer -= dt;
       if (this._skidTimer <= 0) {
-        this._skidTimer = 0.032;
+        this._skidTimer = 0.030;
         const halfTW = s.trackWidth * 0.5;
         const halfWB = s.wheelbase * 0.5;
         const lenScale = THREE.MathUtils.clamp(Math.abs(p.forwardSpeed) * 0.055, 0.85, 1.75);
@@ -331,30 +782,113 @@ class TinyRide3DApp {
             hardBrake ? 1.15 : 1.0, lenScale
           );
 
-          const isSpark = (hardBrake && p.forwardSpeed > 15 && Math.random() < 0.35);
-          this.dust.emit(
-            wx + (Math.random() - 0.5) * 0.16,
-            wy + 0.08,
-            wz + (Math.random() - 0.5) * 0.16,
-            -p._fwd.x * 2.2 + (Math.random() - 0.5) * 1.6,
-            isSpark ? (2.0 + Math.random() * 2.2) : (0.9 + Math.random() * 1.4),
-            -p._fwd.z * 2.2 + (Math.random() - 0.5) * 1.6,
-            isSpark ? 0xffb74d : 0xd7ccc8,
-            isSpark ? 0.20 : 0.34,
-            isSpark ? 0.25 : 0.38
-          );
+          if (hardBrake && p.forwardSpeed > 15 && Math.random() < 0.45) {
+            this.clodPool.emit(
+              wx + (Math.random() - 0.5) * 0.14,
+              wy + 0.08,
+              wz + (Math.random() - 0.5) * 0.14,
+              -p._fwd.x * 3.2 + (Math.random() - 0.5) * 2.2,
+              2.6 + Math.random() * 2.4,
+              -p._fwd.z * 3.2 + (Math.random() - 0.5) * 2.2,
+              0xffb74d, 0.65, 0.32
+            );
+          }
         }
       }
     } else {
       this._skidTimer = 0;
     }
     this.skids.flush();
+
+    // 2. Flying Dirt Clods, Pebbles & Billboard Dust Plumes from Grounded Rear Tires
+    if (rearGrounded && (gasActive || sliding || hardBrake || Math.abs(p.forwardSpeed) > 7)) {
+      this._clodVfxTimer -= dt;
+      if (this._clodVfxTimer <= 0) {
+        this._clodVfxTimer = (gasActive || sliding) ? 0.036 : 0.075;
+        const halfTW = s.trackWidth * 0.5;
+        const halfWB = s.wheelbase * 0.5;
+        const clodHex = biome.id === 'arctic' ? '#d8eef7' : biome.id === 'desert' ? '#9c7148' : '#4a321f';
+        const pebbleHex = biome.id === 'arctic' ? '#90a4ae' : '#3a2d24';
+        const dustRGB = biome.id === 'arctic' ? [0.88, 0.96, 1.0] : biome.id === 'desert' ? [0.88, 0.72, 0.48] : [0.72, 0.60, 0.46];
+
+        for (let r = 2; r <= 3; r++) {
+          if (!p.wheelGround[r]) continue;
+          const xSign = r === 2 ? 1 : -1;
+          const wx = p.pos.x + p._right.x * xSign * halfTW - p._fwd.x * halfWB;
+          const wz = p.pos.z + p._right.z * xSign * halfTW - p._fwd.z * halfWB;
+          const wy = this.terrain.sampleHeight(wx, wz) + 0.08;
+
+          const kickSpeed = Math.max(3.5, Math.abs(p.forwardSpeed) * 0.38);
+          this.clodPool.emit(
+            wx + (Math.random() - 0.5) * 0.18,
+            wy,
+            wz + (Math.random() - 0.5) * 0.18,
+            -p._fwd.x * kickSpeed + (Math.random() - 0.5) * 2.4,
+            2.4 + Math.random() * 3.2,
+            -p._fwd.z * kickSpeed + (Math.random() - 0.5) * 2.4,
+            Math.random() < 0.38 ? pebbleHex : clodHex,
+            0.75 + Math.random() * 0.9,
+            0.55 + Math.random() * 0.3
+          );
+
+          this.smokePool.emit(
+            wx, wy + 0.12, wz,
+            -p._fwd.x * 2.5 + (Math.random() - 0.5) * 1.4,
+            0.7 + Math.random() * 1.1,
+            -p._fwd.z * 2.5 + (Math.random() - 0.5) * 1.4,
+            dustRGB[0], dustRGB[1], dustRGB[2],
+            0.35, 1.45, 0.32, 0.62
+          );
+        }
+      }
+    }
+
+    // 3. Volumetric Exhaust Smoke Puffs (gasActive) & Nitro Blue-Orange Flame/Spark Jet
+    if ((gasActive || nitroOn) && this.carModel?.exhaustFlames?.length) {
+      this._exhaustVfxTimer -= dt;
+      if (this._exhaustVfxTimer <= 0) {
+        this._exhaustVfxTimer = nitroOn ? 0.025 : 0.055;
+        this.carModel.chassisGroup.updateMatrixWorld(false);
+        for (let i = 0; i < this.carModel.exhaustFlames.length; i++) {
+          this.carModel.exhaustFlames[i].getWorldPosition(this._tmpExPos);
+          if (nitroOn) {
+            const isBlue = i % 2 === 0;
+            this.smokePool.emit(
+              this._tmpExPos.x, this._tmpExPos.y, this._tmpExPos.z,
+              -p._fwd.x * 9.5 + (Math.random() - 0.5) * 1.2,
+              0.4 + Math.random() * 0.6,
+              -p._fwd.z * 9.5 + (Math.random() - 0.5) * 1.2,
+              isBlue ? 0.15 : 1.45, isBlue ? 1.15 : 0.62, isBlue ? 1.65 : 0.15,
+              0.22, 0.72, 0.72, 0.24
+            );
+            this.clodPool.emit(
+              this._tmpExPos.x, this._tmpExPos.y, this._tmpExPos.z,
+              -p._fwd.x * 11.5 + (Math.random() - 0.5) * 3.0,
+              1.2 + Math.random() * 2.0,
+              -p._fwd.z * 11.5 + (Math.random() - 0.5) * 3.0,
+              0xffb74d, 0.55, 0.28
+            );
+          } else {
+            this.smokePool.emit(
+              this._tmpExPos.x, this._tmpExPos.y, this._tmpExPos.z,
+              -p._fwd.x * 3.4 + (Math.random() - 0.5) * 0.7,
+              0.6 + Math.random() * 0.7,
+              -p._fwd.z * 3.4 + (Math.random() - 0.5) * 0.7,
+              0.82, 0.85, 0.89,
+              0.18, 0.92, 0.42, 0.55
+            );
+          }
+        }
+      }
+    }
   }
 
-  _updateSunLight() {
-    const px = this.physics.pos.x;
-    const py = this.physics.pos.y;
-    const pz = this.physics.pos.z;
+  _updateSunLight(dt = 0.016) {
+    const smooth = 1 - Math.exp(-Math.min(1, dt * 14));
+    this._shadowFocus.lerp(this.physics.pos, smooth);
+    const px = this._shadowFocus.x;
+    const py = this._shadowFocus.y;
+    const pz = this._shadowFocus.z;
     this.sunLight.position.set(px + 18, py + 28, pz + 16);
     this.sunLight.target.position.set(px, py, pz + 4);
     this.sunLight.target.updateMatrixWorld();
@@ -369,8 +903,8 @@ class TinyRide3DApp {
       this.carModel.driver.updateDynamics(rawDt, 0, 0, 0, Math.sin(this.totalTime) * 0.15, this.carModel.chassisGroup.quaternion);
       this.camCtrl.updateMenuOrbit(this.totalTime, this.physics.pos);
       this.terrain.animatePickups(this.totalTime);
-      this._updateSunLight();
-      this.renderer.render(this.scene, this.camera);
+      this._updateSunLight(rawDt);
+      this._renderScene(rawDt);
     } else if (this.state === STATE.COUNTDOWN) {
       this.countdownTimer -= rawDt;
       const step = Math.ceil(this.countdownTimer / 0.8);
@@ -392,8 +926,8 @@ class TinyRide3DApp {
       this.carModel.syncFromPhysics(this.physics, rawDt);
       this.camCtrl.update(rawDt, this.physics, this.carModel, this.terrain);
       this.terrain.animatePickups(this.totalTime);
-      this._updateSunLight();
-      this.renderer.render(this.scene, this.camera);
+      this._updateSunLight(rawDt);
+      this._renderScene(rawDt);
     } else if (this.state === STATE.PLAYING || this.state === STATE.CRASH_SLOWMO) {
       let simDt = rawDt;
       if (this.state === STATE.CRASH_SLOWMO) {
@@ -446,12 +980,19 @@ class TinyRide3DApp {
         },
       });
 
+      const biome = getBiomeAtDistance(this.physics.distanceMeters);
+      if (biome.id !== this.lastBiomeId) {
+        this.lastBiomeId = biome.id;
+        this.ui.showToast(`🌍 ${biome.name.toUpperCase()}`, '#4fc3f7', 1.5);
+      }
       this.terrain.updateAroundZ(this.physics.pos.z);
       this.terrain.animatePickups(this.totalTime);
-      this._emitSkidMarksAndSparks(simDt, stepInput);
-      this.dust.update(simDt);
       this.carModel.syncFromPhysics(this.physics, simDt);
       this.camCtrl.update(rawDt, this.physics, this.carModel, this.terrain);
+      this._emitSkidMarksAndSparks(simDt, stepInput, biome);
+      this.dust.update(simDt);
+      this.smokePool.update(simDt, this.camera);
+      this.clodPool.update(simDt, this.terrain);
 
       if (this.state === STATE.PLAYING && this.physics.nitroTimer > 0) {
         this._nitroHapticTimer -= rawDt;
@@ -463,11 +1004,6 @@ class TinyRide3DApp {
         this._nitroHapticTimer = 0;
       }
 
-      const biome = getBiomeAtDistance(this.physics.distanceMeters);
-      if (biome.id !== this.lastBiomeId) {
-        this.lastBiomeId = biome.id;
-        this.ui.showToast(`🌍 ${biome.name.toUpperCase()}`, '#4fc3f7', 1.5);
-      }
       this._applyBiomeAtmosphere(biome, rawDt * 1.8);
       this.ui.updateHud(rawDt, this.physics, biome, this.runCoins);
 
@@ -479,14 +1015,16 @@ class TinyRide3DApp {
         );
       }
 
-      this._updateSunLight();
-      this.renderer.render(this.scene, this.camera);
+      this._updateSunLight(rawDt);
+      this._renderScene(rawDt);
     } else if (this.state === STATE.PAUSED || this.state === STATE.GAME_OVER) {
-      // Keep rendering softly (e.g. ragdoll settled inside cockpit/3rd-person) while modal is up
+      // Keep rendering softly (e.g. ragdoll settled inside cockpit/3rd-person & dissipating smoke/clods)
       if (this.state === STATE.GAME_OVER && this.carModel) {
         this.carModel.syncFromPhysics(this.physics, rawDt * 0.4);
+        this.smokePool.update(rawDt * 0.5, this.camera);
+        this.clodPool.update(rawDt * 0.5, this.terrain);
       }
-      this.renderer.render(this.scene, this.camera);
+      this._renderScene(rawDt);
     }
 
     requestAnimationFrame((t) => this._frame(t));

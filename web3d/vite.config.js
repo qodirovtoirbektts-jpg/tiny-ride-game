@@ -68,6 +68,9 @@ export default defineConfig(() => {
       rollupOptions: {
         output: {
           manualChunks(id) {
+            if (id.includes('node_modules/three/examples') || id.includes('node_modules\\three\\examples')) {
+              return 'three-postfx';
+            }
             if (id.includes('node_modules/three') || id.includes('node_modules\\three')) {
               return 'three-vendor';
             }
