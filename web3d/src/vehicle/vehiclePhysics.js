@@ -67,6 +67,7 @@ export class VehiclePhysics {
 
     this._accumulator = 0;
     this._dustTimer = 0;
+    this._impactCooldown = 0;
     this._prevSpeedFwd = 0;
     this._prevSpeedLat = 0;
     this._prevVelY = 0;
@@ -80,10 +81,52 @@ export class VehiclePhysics {
     this._mountPos = new THREE.Vector3();
     this._normal = new THREE.Vector3();
     this._headPos = new THREE.Vector3();
+    this._supPt = new THREE.Vector3();
+    this._relPt = new THREE.Vector3();
+    this._supportPoints = [];
+    this._cornerSpecs = [
+      [0, 0, +1, +1],
+      [0, 0, -1, +1],
+      [0, 0, +1, -1],
+      [0, 0, -1, -1],
+    ];
+    this._spineOffsets = [-0.62, 0.0, 0.62];
+    this._rebuildGeometryCache();
+  }
+
+  _rebuildGeometryCache() {
+    const s = this.spec;
+    const halfWB = s.wheelbase * 0.5;
+    const halfTW = s.trackWidth * 0.5;
+    this._cornerSpecs[0][0] = +halfTW; this._cornerSpecs[0][1] = +halfWB;
+    this._cornerSpecs[1][0] = -halfTW; this._cornerSpecs[1][1] = +halfWB;
+    this._cornerSpecs[2][0] = +halfTW; this._cornerSpecs[2][1] = -halfWB;
+    this._cornerSpecs[3][0] = -halfTW; this._cornerSpecs[3][1] = -halfWB;
+
+    const L = s.chassisLength;
+    const W = s.chassisWidth;
+    const isFormula = s.id === 'formula';
+    const seatX = isFormula ? 0.0 : W * 0.21;
+    const cabinCenterZ = -0.0616 * L;
+    const wsTopZ = 0.1232 * L - 0.15;
+
+    this._supportPoints = [
+      [+W * 0.44, 0.72, wsTopZ],
+      [-W * 0.44, 0.72, wsTopZ],
+      [seatX, 0.60, cabinCenterZ - 0.34],
+      [+W * 0.44, 0.34, L * 0.44],
+      [-W * 0.44, 0.34, L * 0.44],
+      [+W * 0.44, 0.41, -L * 0.44],
+      [-W * 0.44, 0.41, -L * 0.44],
+    ];
+    if (!isFormula) {
+      this._supportPoints.push([-seatX, 0.60, cabinCenterZ - 0.34]);
+    }
   }
 
   reset(vehicleId, upgrades, terrain) {
     this.spec = getEffectiveStats(vehicleId, upgrades);
+    this._rebuildGeometryCache();
     const startZ = 2.0;
     const startX = terrain ? terrain.sampleRoadCenterX(startZ) : 0;
     const startY = (terrain ? terrain.sampleHeight(startX, startZ) : 0) + this.spec.wheelRadius + this.spec.restLength;
@@ -128,6 +171,7 @@ export class VehiclePhysics {
 
     this._accumulator = 0;
     this._dustTimer = 0;
+    this._impactCooldown = 0;
     this._prevSpeedFwd = 0;
     this._prevSpeedLat = 0;
     this._prevVelY = 0;
@@ -150,6 +194,7 @@ export class VehiclePhysics {
     this.rollVel = 0;
     this.yawRate = 0;
     this.stuckTimer = 0;
+    this._impactCooldown = 0;
     this.canNudge = false;
   }
 
@@ -246,21 +291,22 @@ export class VehiclePhysics {
     const kWheel = s.springStiffness * 0.062;
     const dWheel = s.damping * 0.25;
 
+    if (this._impactCooldown > 0) {
+      this._impactCooldown = Math.max(0, this._impactCooldown - dt);
+    }
+
     let totalNormalY = 0;
     let pitchTorque = 0;
     let rollTorque = 0;
     let groundedCount = 0;
 
-    // 4 Independent corners: FL(+X,+Z), FR(-X,+Z), RL(+X,-Z), RR(-X,-Z)
-    const corners = [
-      [+halfTW, +halfWB, +1, +1],
-      [-halfTW, +halfWB, -1, +1],
-      [+halfTW, -halfWB, +1, -1],
-      [-halfTW, -halfWB, -1, -1],
-    ];
-
+    // 4 Independent corners: FL(+X,+Z), FR(-X,+Z), RL(+X,-Z), RR(-X,-Z) using preallocated cache
     for (let i = 0; i < 4; i++) {
-      const [lx, lz, xSign, zSign] = corners[i];
+      const corner = this._cornerSpecs[i];
+      const lx = corner[0];
+      const lz = corner[1];
+      const xSign = corner[2];
+      const zSign = corner[3];
       this._mountPos.copy(this.pos)
         .addScaledVector(this._right, lx)
         .addScaledVector(this._up, mountY)
@@ -453,8 +499,20 @@ export class VehiclePhysics {
       if (impact > 11.5) this.pitchVel *= 0.6;
     }
 
-    // Recompute basis after position/angle integration & check driver exposed head!
+    // Recompute basis after position/angle integration
     this._updateBasis();
+
+    // Rigid upper-body support (windshield frame, roll hoops, helmet crown) when inverted/rolled
+    if (this._up.y < 0.25) {
+      this._resolveInvertedSupport(dt, terrain);
+      this._updateBasis();
+    }
+
+    // Solid horizontal collisions against roadside props & bridge support pillars
+    this._resolveObstacleCollisions(dt, terrain, callbacks);
+    this._updateBasis();
+
+    // Check exposed driver head vs overhead bridge beams & ground rollover
     if (!this.isDriverDead) {
       this._checkHeadCollision(terrain, callbacks);
     }
@@ -488,14 +546,182 @@ export class VehiclePhysics {
     }
   }
 
+  _resolveInvertedSupport(dt, terrain) {
+    let maxPen = 0;
+    let pitchTau = 0;
+    let rollTau = 0;
+    let contactCount = 0;
+
+    // Local pitch X-axis in Three.js YXZ order: (cos(yaw), 0, -sin(yaw))
+    const cosY = Math.cos(this.yaw);
+    const sinY = -Math.sin(this.yaw);
+
+    for (let k = 0; k < this._supportPoints.length; k++) {
+      const pt = this._supportPoints[k];
+      const lx = pt[0];
+      const ly = pt[1];
+      const lz = pt[2];
+
+      const rx = this._right.x * lx + this._up.x * ly + this._fwd.x * lz;
+      const ry = this._right.y * lx + this._up.y * ly + this._fwd.y * lz;
+      const rz = this._right.z * lx + this._up.z * ly + this._fwd.z * lz;
+
+      const wx = this.pos.x + rx;
+      const wy = this.pos.y + ry;
+      const wz = this.pos.z + rz;
+      const gy = terrain.sampleHeight(wx, wz) + 0.04;
+
+      if (wy < gy) {
+        const pen = gy - wy;
+        if (pen > maxPen) maxPen = pen;
+        const normalForce = clamp(pen * 46, 0, 62);
+        // Torque r x F_up projected onto YXZ pitch axis & roll (_fwd) axis
+        pitchTau += (-rz * cosY + rx * sinY) * normalForce;
+        rollTau += (-rz * this._fwd.x + rx * this._fwd.z) * normalForce;
+        contactCount++;
+      }
+    }
+
+    if (contactCount > 0) {
+      this.pos.y += maxPen * 0.88;
+      if (this.vel.y < 0) {
+        this.vel.y = Math.max(-0.4, -this.vel.y * 0.08);
+      }
+      const invMass = 1 / Math.max(0.65, this.spec.mass);
+      this.pitchVel = (this.pitchVel + (pitchTau * 0.14 * invMass) * dt) * Math.exp(-7.5 * dt);
+      this.rollVel = (this.rollVel + (rollTau * 0.14 * invMass) * dt) * Math.exp(-7.5 * dt);
+      this.pitch = wrapAngle(this.pitch + this.pitchVel * dt);
+      this.roll = wrapAngle(this.roll + this.rollVel * dt);
+      // Heavy metal/frame ground scraping friction during crash slide
+      const scrape = Math.exp(-3.4 * dt);
+      this.vel.x *= scrape;
+      this.vel.z *= scrape;
+      this.yawRate *= Math.exp(-4.0 * dt);
+    }
+  }
+
+  _resolveObstacleCollisions(dt, terrain, callbacks) {
+    const obstacles = terrain?.obstacles;
+    if (!obstacles || obstacles.length === 0) return;
+
+    const s = this.spec;
+    const halfL = s.chassisLength * 0.5;
+    const carRadius = s.trackWidth * 0.44;
+    const carMinY = this.pos.y - s.wheelRadius;
+    const carMaxY = this.pos.y + 0.95;
+
+    for (let i = 0; i < obstacles.length; i++) {
+      const obs = obstacles[i];
+      if (Math.abs(obs.z - this.pos.z) > halfL + obs.radius + 1.5) continue;
+      if (Math.abs(obs.x - this.pos.x) > halfL + obs.radius + 1.5) continue;
+      if (carMaxY < obs.minY || carMinY > obs.maxY) continue;
+
+      let bestPen = 0;
+      let bestNx = 0;
+      let bestNz = 0;
+      let bestFrac = 0;
+
+      for (let k = 0; k < 3; k++) {
+        const frac = this._spineOffsets[k];
+        const sx = this.pos.x + this._fwd.x * (frac * halfL);
+        const sz = this.pos.z + this._fwd.z * (frac * halfL);
+
+        let nx = 0;
+        let nz = 0;
+        let pen = 0;
+
+        if (obs.kind === 'box') {
+          const cx = clamp(sx, obs.x - obs.halfW, obs.x + obs.halfW);
+          const cz = clamp(sz, obs.z - obs.halfD, obs.z + obs.halfD);
+          const dx = sx - cx;
+          const dz = sz - cz;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < 1e-8) {
+            const ox = obs.halfW - Math.abs(sx - obs.x);
+            const oz = obs.halfD - Math.abs(sz - obs.z);
+            if (ox < oz) {
+              nx = sx >= obs.x ? 1 : -1;
+              pen = carRadius + ox;
+            } else {
+              nz = sz >= obs.z ? 1 : -1;
+              pen = carRadius + oz;
+            }
+          } else if (dSq < carRadius * carRadius) {
+            const d = Math.sqrt(dSq);
+            nx = dx / d;
+            nz = dz / d;
+            pen = carRadius - d;
+          }
+        } else {
+          const dx = sx - obs.x;
+          const dz = sz - obs.z;
+          const minR = carRadius + obs.radius;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < minR * minR) {
+            const d = Math.sqrt(Math.max(1e-6, dSq));
+            nx = dx / d;
+            nz = dz / d;
+            pen = minR - d;
+          }
+        }
+
+        if (pen > bestPen) {
+          bestPen = pen;
+          bestNx = nx;
+          bestNz = nz;
+          bestFrac = frac;
+        }
+      }
+
+      if (bestPen > 0) {
+        this.pos.x += bestNx * bestPen;
+        this.pos.z += bestNz * bestPen;
+
+        const vn = this.vel.x * bestNx + this.vel.z * bestNz;
+        if (vn < 0) {
+          const impactSpeed = -vn;
+          // Restitution impulse along collision normal
+          this.vel.x -= 1.24 * vn * bestNx;
+          this.vel.z -= 1.24 * vn * bestNz;
+
+          // Bleed tangential speed proportionally when scraping past obstacle
+          const tx = -bestNz;
+          const tz = bestNx;
+          const vt = this.vel.x * tx + this.vel.z * tz;
+          this.vel.x -= vt * 0.22 * tx;
+          this.vel.z -= vt * 0.22 * tz;
+
+          // Glancing angular deflection & pitch shock
+          const crossY = bestNx * this._fwd.z - bestNz * this._fwd.x;
+          this.yawRate += crossY * impactSpeed * 0.35 * (bestFrac === 0 ? 0.25 : Math.sign(bestFrac));
+          this.pitchVel += bestFrac * (this._fwd.x * bestNx + this._fwd.z * bestNz) * impactSpeed * 0.16;
+
+          this.forwardSpeed = this.vel.x * this._fwd.x + this.vel.z * this._fwd.z;
+          this.latSpeed = this.vel.x * this._right.x + this.vel.z * this._right.z;
+
+          if (impactSpeed > 4.2 && this._impactCooldown <= 0) {
+            this._impactCooldown = 0.20;
+            if (callbacks.onImpact) callbacks.onImpact(impactSpeed);
+            if (callbacks.onLanding) callbacks.onLanding(Math.min(18, impactSpeed * 0.9));
+          }
+
+          if (!this.isDriverDead && impactSpeed > 18.5) {
+            const latSign = (this._right.x * bestNx + this._right.z * bestNz) >= 0 ? -1 : 1;
+            this._triggerNeckSnap(`${obs.tag || 'OBSTACLE'} IMPACT!`, latSign, -1, clamp(impactSpeed / 14, 1.0, 1.6), callbacks);
+          }
+        }
+      }
+    }
+  }
+
   _checkHeadCollision(terrain, callbacks) {
     const isFormula = this.spec.id === 'formula';
     const seatX = isFormula ? 0.0 : this.spec.chassisWidth * 0.21;
-    // Exact world coordinates of exposed protruding driver helmet inside open cabin
+    // Exact world coordinates matching DriverRagdoll helmet center inside convertibleModel
     this._headPos.copy(this.pos)
       .addScaledVector(this._right, seatX)
-      .addScaledVector(this._up, 0.80)
-      .addScaledVector(this._fwd, -0.18);
+      .addScaledVector(this._up, 0.92)
+      .addScaledVector(this._fwd, -0.16);
 
     const hx = this._headPos.x;
     const hy = this._headPos.y;

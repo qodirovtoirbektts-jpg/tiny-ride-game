@@ -16,6 +16,8 @@ export class CameraController {
     this.smoothLook = new THREE.Vector3(0, 1, 10);
     this.shakeTime = 0;
     this.shakeStrength = 0;
+    this._crashZoom = 0;
+    this._lastDriver = null;
 
     // Preallocated scratch vectors & quaternions
     this._desiredPos = new THREE.Vector3();
@@ -51,6 +53,11 @@ export class CameraController {
   }
 
   snapImmediate(physics, model) {
+    this._crashZoom = physics.isDriverDead ? 1 : 0;
+    if (model && model.driver) {
+      this._lastDriver = model.driver;
+      model.driver.setHelmetVisible(this.mode !== 1);
+    }
     this._updateTargetVectors(physics, model);
     if (this.mode === 1 && model && model.driver) {
       this.camera.position.copy(this._eyePos);
@@ -73,10 +80,16 @@ export class CameraController {
     const speedRatio = Math.min(1.0, Math.abs(physics.forwardSpeed) / 36.0);
 
     if (this.mode === 0) {
-      // Mode 0: 3D Chase / Side-Angled Perspective with dynamic pullback on jumps & top speed
-      const backDist = 6.6 + speedRatio * 2.1 + Math.min(2.2, physics.airtime * 1.4);
-      const heightOff = 2.85 + speedRatio * 0.65 + Math.min(1.4, physics.airtime * 0.9);
-      const sideAngleOffset = 2.75 + speedRatio * 0.55; // Angled slightly off-center so 3D depth pops!
+      // Mode 0: 3D Chase / Side-Angled Perspective with dynamic pullback and crash cabin zoom
+      const baseBack = 6.6 + speedRatio * 2.1 + Math.min(2.2, physics.airtime * 1.4);
+      const baseHeight = 2.85 + speedRatio * 0.65 + Math.min(1.4, physics.airtime * 0.9);
+      const baseSide = 2.75 + speedRatio * 0.55;
+
+      const backDist = THREE.MathUtils.lerp(baseBack, 3.2, this._crashZoom);
+      const heightOff = THREE.MathUtils.lerp(baseHeight, 1.65, this._crashZoom);
+      const sideAngleOffset = THREE.MathUtils.lerp(baseSide, 1.85, this._crashZoom);
+      const lookFwd = THREE.MathUtils.lerp(6.2, 0.45, this._crashZoom);
+      const lookY = THREE.MathUtils.lerp(0.85, 0.92, this._crashZoom);
 
       this._desiredPos.copy(physics.pos)
         .addScaledVector(this._fwd, -backDist)
@@ -84,8 +97,8 @@ export class CameraController {
       this._desiredPos.y += heightOff;
 
       this._desiredLook.copy(physics.pos)
-        .addScaledVector(this._fwd, 6.2);
-      this._desiredLook.y += 0.85;
+        .addScaledVector(this._fwd, lookFwd);
+      this._desiredLook.y += lookY;
     } else if (this.mode === 1 && model && model.driver) {
       // Mode 1: True 1st-Person Cockpit POV attached to driver helmet eyeAnchor!
       model.chassisGroup.updateMatrixWorld(true);
@@ -123,6 +136,13 @@ export class CameraController {
 
   update(dt, physics, model, terrain) {
     const safeDt = Math.min(dt, 0.05);
+    this._crashZoom = THREE.MathUtils.lerp(this._crashZoom, physics.isDriverDead ? 1 : 0, safeDt * 4.5);
+
+    if (model && model.driver) {
+      this._lastDriver = model.driver;
+      model.driver.setHelmetVisible(this.mode !== 1);
+    }
+
     this._updateTargetVectors(physics, model);
 
     // Dynamic FOV rush on acceleration & nitro
@@ -165,7 +185,9 @@ export class CameraController {
   /**
    * Orbit showroom camera around selected vehicle in Main Menu garage.
    */
-  updateMenuOrbit(timeSec, modelPos) {
+  updateMenuOrbit(timeSec, modelPos, model) {
+    const drv = model?.driver || this._lastDriver;
+    if (drv) drv.setHelmetVisible(true);
     const r = 5.4;
     const angle = timeSec * 0.42 + 0.55;
     if (Math.abs(this.camera.fov - 50) > 0.1) {

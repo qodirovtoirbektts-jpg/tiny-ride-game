@@ -200,7 +200,7 @@ export class HudUi {
           </div>
         </div>
 
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin:auto 0;">
+        <div class="menu-car-stage">
           <button id="btn-prev-car" class="btn btn-slate interactive" style="font-size:26px;">◀</button>
           <div class="panel menu-side interactive">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
@@ -566,30 +566,45 @@ export class HudUi {
     wrap.querySelector('#s-close').onclick = () => { this._removeModal(); };
   }
 
-  async renderLeaderboard(vid) {
+  async renderLeaderboard(vid, selectedTrackId) {
     this._removeModal();
+    const activeTrack = selectedTrackId || this.cb.getActiveTrackId?.() || backendService.lastTrackId || 'valley_01';
+    const tracks = [
+      { id: 'valley_01', label: 'Valley' },
+      { id: 'desert_01', label: 'Desert' },
+      { id: 'arctic_01', label: 'Arctic' },
+    ];
     const wrap = document.createElement('div');
     wrap.className = 'modal-backdrop interactive';
     wrap.id = 'active-modal';
     wrap.innerHTML = `
       <div class="panel modal-card">
         <h2 style="margin:0;color:#4fc3f7;">🏆 GLOBAL LEADERBOARD</h2>
+        <div style="display:flex;gap:8px;">
+          ${tracks.map((t) => `<button data-track="${t.id}" class="btn ${t.id === activeTrack ? 'btn-blue' : 'btn-slate'}" style="flex:1;min-height:48px;font-size:13px;">${t.label}</button>`).join('')}
+        </div>
         <div id="lb-body" style="min-height:160px;font-size:14px;color:#cfd8dc;">Loading live records...</div>
         <button id="lb-close" class="btn btn-slate">CLOSE</button>
       </div>
     `;
     this.root.appendChild(wrap);
     wrap.querySelector('#lb-close').onclick = () => { this._removeModal(); };
+    for (const tb of wrap.querySelectorAll('[data-track]')) {
+      tb.onclick = () => {
+        webAudio.playClick();
+        this.renderLeaderboard(vid, tb.getAttribute('data-track'));
+      };
+    }
 
-    const rows = await backendService.fetchLeaderboard('valley_01');
+    const rows = await backendService.fetchLeaderboard(activeTrack);
     const body = wrap.querySelector('#lb-body');
     if (!body) return;
     if (!rows || !rows.length) {
-      body.innerHTML = `<div style="padding:20px;text-align:center;">No runs yet — be the first!</div>`;
+      body.innerHTML = `<div style="padding:20px;text-align:center;">No runs yet on ${esc(activeTrack)} — be the first!</div>`;
       return;
     }
     const onlineLabel = backendService.isConfigured() && backendService.isOnline()
-      ? 'Supabase Live Cloud'
+      ? `Supabase Live Cloud (${esc(activeTrack)})`
       : `Offline Local Fallback (${esc(backendService.lastTrackId)})`;
     body.innerHTML = `
       <div style="font-size:12px;color:${backendService.isOnline() ? '#66bb6a' : '#ffca28'};margin-bottom:8px;">
@@ -620,6 +635,7 @@ export class HudUi {
         </label>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
           <button id="set-sfx" class="btn ${d.settings.sfx ? 'btn-green' : 'btn-slate'}" style="flex:1;">SOUND & ENGINE: ${d.settings.sfx ? 'ON' : 'OFF'}</button>
+          <button id="set-music" class="btn ${d.settings.music ? 'btn-green' : 'btn-slate'}" style="flex:1;">MUSIC: ${d.settings.music ? 'ON' : 'OFF'}</button>
           <button id="set-vib" class="btn ${d.settings.vibration ? 'btn-green' : 'btn-slate'}" style="flex:1;">HAPTIC: ${d.settings.vibration ? 'ON' : 'OFF'}</button>
         </div>
         <div style="font-size:12px;color:#90a4ae;">
@@ -636,9 +652,19 @@ export class HudUi {
       saveManager.save();
       this.renderSettings(vid);
     };
+    wrap.querySelector('#set-music').onclick = () => {
+      d.settings.music = !d.settings.music;
+      saveManager.save();
+      webAudio.unlock();
+      webAudio.refreshMusic();
+      this.renderSettings(vid);
+    };
     wrap.querySelector('#set-vib').onclick = () => {
       d.settings.vibration = !d.settings.vibration;
       saveManager.save();
+      if (d.settings.vibration && navigator?.vibrate) {
+        try { navigator.vibrate([15]); } catch (_) { /* ignore */ }
+      }
       this.renderSettings(vid);
     };
     wrap.querySelector('#set-save').onclick = () => {

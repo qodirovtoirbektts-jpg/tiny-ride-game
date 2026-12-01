@@ -9,8 +9,13 @@ class WebAudioEngine {
     this.engineFilter = null;
     this.engineGain = null;
     this.windGain = null;
+    this.musicGain = null;
     this.noiseBuffer = null;
     this.engineActive = false;
+    this.musicActive = false;
+    this.musicVolume = 0.06;
+    this._musicTimerId = null;
+    this._musicStep = 0;
     this.coinCombo = 0;
     this.lastCoinMs = 0;
     this.lastLowFuelMs = 0;
@@ -28,6 +33,7 @@ class WebAudioEngine {
       this.ctx.resume().catch(() => {});
     }
     this.unlocked = true;
+    this.refreshMusic();
   }
 
   _buildNoiseBuffer() {
@@ -80,10 +86,106 @@ class WebAudioEngine {
     windFilter.connect(this.windGain);
     this.windGain.connect(ctx.destination);
     windSrc.start();
+
+    this.musicGain = ctx.createGain();
+    this.musicGain.gain.value = 0;
+    this.musicGain.connect(ctx.destination);
+    this._startMusicScheduler();
+  }
+
+  _startMusicScheduler() {
+    if (this._musicTimerId !== null) return;
+    // Driving arcade bassline notes (A minor -> F -> C -> G groove)
+    const bassFreqs = [110, 110, 130.8, 110, 87.3, 87.3, 110, 87.3, 130.8, 130.8, 164.8, 130.8, 98, 98, 123.5, 98];
+    const leadFreqs = [440, 0, 523.3, 0, 349.2, 0, 440, 523.3, 523.3, 0, 659.3, 0, 392, 0, 493.9, 587.3];
+
+    this._musicTimerId = window.setInterval(() => {
+      if (!this.ctx || !this.musicGain || !this.unlocked) return;
+      if (this.ctx.state !== 'running' || !this.musicActive || !saveManager.data.settings.music || document.hidden) return;
+
+      const step = this._musicStep;
+      this._musicStep = (this._musicStep + 1) % 16;
+      const t = this.ctx.currentTime + 0.015;
+
+      // Soft driving bass pulse
+      const bf = bassFreqs[step];
+      const bassOsc = this.ctx.createOscillator();
+      bassOsc.type = 'triangle';
+      bassOsc.frequency.setValueAtTime(bf, t);
+      const bg = this.ctx.createGain();
+      bg.gain.setValueAtTime(0.001, t);
+      bg.gain.linearRampToValueAtTime(0.45, t + 0.015);
+      bg.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      bassOsc.connect(bg);
+      bg.connect(this.musicGain);
+      bassOsc.start(t);
+      bassOsc.stop(t + 0.17);
+
+      // Quarter-note soft kick thump
+      if (step % 4 === 0) {
+        const kick = this.ctx.createOscillator();
+        kick.type = 'sine';
+        kick.frequency.setValueAtTime(112, t);
+        kick.frequency.exponentialRampToValueAtTime(42, t + 0.09);
+        const kg = this.ctx.createGain();
+        kg.gain.setValueAtTime(0.55, t);
+        kg.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+        kick.connect(kg);
+        kg.connect(this.musicGain);
+        kick.start(t);
+        kick.stop(t + 0.11);
+      }
+
+      // Crisp offbeat hi-hat noise
+      if (step % 2 === 1 && this.noiseBuffer) {
+        const hat = this.ctx.createBufferSource();
+        hat.buffer = this.noiseBuffer;
+        const hp = this.ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 3200;
+        const hg = this.ctx.createGain();
+        hg.gain.setValueAtTime(0.14, t);
+        hg.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
+        hat.connect(hp);
+        hp.connect(hg);
+        hg.connect(this.musicGain);
+        hat.start(t);
+        hat.stop(t + 0.05);
+      }
+
+      // Sparse melodic synth shimmer
+      const lf = leadFreqs[step];
+      if (lf > 0) {
+        const lead = this.ctx.createOscillator();
+        lead.type = 'sine';
+        lead.frequency.setValueAtTime(lf, t);
+        const lg = this.ctx.createGain();
+        lg.gain.setValueAtTime(0.001, t);
+        lg.gain.linearRampToValueAtTime(0.18, t + 0.02);
+        lg.gain.exponentialRampToValueAtTime(0.001, t + 0.17);
+        lead.connect(lg);
+        lg.connect(this.musicGain);
+        lead.start(t);
+        lead.stop(t + 0.18);
+      }
+    }, 185);
   }
 
   _canSfx() {
     return this.unlocked && this.ctx && saveManager.data.settings.sfx;
+  }
+
+  setMusicActive(active, volume = 0.06) {
+    this.musicActive = Boolean(active);
+    this.musicVolume = volume;
+    this.refreshMusic();
+  }
+
+  refreshMusic() {
+    if (!this.ctx || !this.musicGain) return;
+    const now = this.ctx.currentTime;
+    const shouldPlay = this.unlocked && this.musicActive && Boolean(saveManager.data.settings.music);
+    this.musicGain.gain.setTargetAtTime(shouldPlay ? this.musicVolume : 0, now, 0.08);
   }
 
   setEngineActive(active) {

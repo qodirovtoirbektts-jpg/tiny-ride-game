@@ -44,6 +44,9 @@ export class DriverRagdoll {
     this.bodyVel = new THREE.Vector3();
     this.snapDir = new THREE.Vector2(1, 0.25);
 
+    // Relative position of steering wheel center in upperBody space
+    this._wheelRel = new THREE.Vector3(0, 0.12, 0.36);
+
     // Scratch vectors (no per-frame new() allocations)
     this._tmpDown = new THREE.Vector3();
     this._tmpQuat = new THREE.Quaternion();
@@ -51,6 +54,19 @@ export class DriverRagdoll {
 
   _trackGeo(g) { this._geos.push(g); return g; }
   _trackMat(m) { this._mats.push(m); return m; }
+
+  setSteeringTarget(relX, relY, relZ) {
+    this._wheelRel.set(relX, relY, relZ);
+  }
+
+  setHelmetVisible(visible) {
+    const show = Boolean(visible);
+    if (this._helmetMeshes) {
+      for (let i = 0; i < this._helmetMeshes.length; i++) {
+        this._helmetMeshes[i].visible = show;
+      }
+    }
+  }
 
   _buildMeshes(accentColor) {
     const suitMat = this._trackMat(new THREE.MeshStandardMaterial({ color: '#263238', roughness: 0.78 }));
@@ -85,29 +101,29 @@ export class DriverRagdoll {
     strapR.position.set(-0.11, 0.215, 0.0);
     this.upperBody.add(strapL, strapR);
 
-    // Left & Right articulated arms reaching toward wheel
+    // Left & Right articulated arms reaching steering wheel rim dynamically
     this.leftArmPivot = new THREE.Group();
+    this.leftArmPivot.rotation.order = 'YXZ';
     this.leftArmPivot.position.set(0.22, 0.36, 0.04);
     this.rightArmPivot = new THREE.Group();
+    this.rightArmPivot.rotation.order = 'YXZ';
     this.rightArmPivot.position.set(-0.22, 0.36, 0.04);
 
-    const armGeo = this._trackGeo(new THREE.CylinderGeometry(0.055, 0.048, 0.36, 10));
-    armGeo.rotateX(Math.PI * 0.42);
+    // Unit-length arm oriented along +Z (0..1) for exact IK reach scaling
+    const armGeo = this._trackGeo(new THREE.CylinderGeometry(0.052, 0.046, 1.0, 10));
+    armGeo.rotateX(Math.PI * 0.5);
+    armGeo.translate(0, 0, 0.5);
     const handGeo = this._trackGeo(new THREE.SphereGeometry(0.055, 10, 8));
 
-    const lArm = new THREE.Mesh(armGeo, suitMat);
-    lArm.position.set(-0.04, -0.04, 0.17);
-    lArm.castShadow = true;
-    const lHand = new THREE.Mesh(handGeo, gloveMat);
-    lHand.position.set(-0.06, -0.06, 0.34);
-    this.leftArmPivot.add(lArm, lHand);
+    this.leftArmMesh = new THREE.Mesh(armGeo, suitMat);
+    this.leftArmMesh.castShadow = true;
+    this.leftHandMesh = new THREE.Mesh(handGeo, gloveMat);
+    this.leftArmPivot.add(this.leftArmMesh, this.leftHandMesh);
 
-    const rArm = new THREE.Mesh(armGeo, suitMat);
-    rArm.position.set(0.04, -0.04, 0.17);
-    rArm.castShadow = true;
-    const rHand = new THREE.Mesh(handGeo, gloveMat);
-    rHand.position.set(0.06, -0.06, 0.34);
-    this.rightArmPivot.add(rArm, rHand);
+    this.rightArmMesh = new THREE.Mesh(armGeo, suitMat);
+    this.rightArmMesh.castShadow = true;
+    this.rightHandMesh = new THREE.Mesh(handGeo, gloveMat);
+    this.rightArmPivot.add(this.rightArmMesh, this.rightHandMesh);
 
     this.upperBody.add(this.leftArmPivot, this.rightArmPivot);
 
@@ -142,6 +158,8 @@ export class DriverRagdoll {
     const visor = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.31, 0.11, 0.16)), visorMat);
     visor.position.set(0, 0.07, 0.13);
     this.headGroup.add(visor);
+
+    this._helmetMeshes = [helmet, crest, jaw, visor];
   }
 
   reset() {
@@ -196,11 +214,23 @@ export class DriverRagdoll {
       this.neckVel.z += ((targetHeadRoll - this.neckAngles.z) * kHead - this.neckVel.z * dHead) * safeDt;
       this.neckAngles.addScaledVector(this.neckVel, safeDt);
 
-      // Steering hands follow wheel turn
-      this.leftArmPivot.rotation.x = steerAngle * 0.22;
-      this.rightArmPivot.rotation.x = -steerAngle * 0.22;
-      this.leftArmPivot.rotation.y = steerAngle * 0.28;
-      this.rightArmPivot.rotation.y = steerAngle * 0.28;
+      // Circular steering-wheel rim tracking kinematics (wheelR = 0.155, angle = -steerAngle * 2.1)
+      const wheelR = 0.155;
+      const wheelAngle = -steerAngle * 2.1;
+      const cosA = Math.cos(wheelAngle);
+      const sinA = Math.sin(wheelAngle);
+      const cosTilt = Math.cos(-0.38);
+      const sinTilt = Math.sin(-0.38);
+
+      const gxL = this._wheelRel.x + wheelR * cosA;
+      const gyL = this._wheelRel.y + wheelR * sinA * cosTilt;
+      const gzL = this._wheelRel.z + wheelR * sinA * sinTilt;
+      this._aimArm(this.leftArmPivot, this.leftArmMesh, this.leftHandMesh, gxL, gyL, gzL);
+
+      const gxR = this._wheelRel.x - wheelR * cosA;
+      const gyR = this._wheelRel.y - wheelR * sinA * cosTilt;
+      const gzR = this._wheelRel.z - wheelR * sinA * sinTilt;
+      this._aimArm(this.rightArmPivot, this.rightArmMesh, this.rightHandMesh, gxR, gyR, gzR);
     } else {
       // Ragdoll broken neck gravity slump in car-local space
       this._tmpDown.set(0, -1, 0);
@@ -227,13 +257,31 @@ export class DriverRagdoll {
       this.bodyAngles.x = clamp(this.bodyAngles.x + this.bodyVel.x * safeDt, -0.45, 0.65);
       this.bodyAngles.z = clamp(this.bodyAngles.z + this.bodyVel.z * safeDt, -0.55, 0.55);
 
-      // Arms drop limply off steering wheel
-      this.leftArmPivot.rotation.x = THREE.MathUtils.lerp(this.leftArmPivot.rotation.x, 0.55, safeDt * 6);
-      this.rightArmPivot.rotation.x = THREE.MathUtils.lerp(this.rightArmPivot.rotation.x, 0.45, safeDt * 6);
+      // Arms drop limply off steering wheel under ragdoll slump
+      this.leftArmPivot.rotation.x = THREE.MathUtils.lerp(this.leftArmPivot.rotation.x, 0.92, safeDt * 6);
+      this.rightArmPivot.rotation.x = THREE.MathUtils.lerp(this.rightArmPivot.rotation.x, 0.85, safeDt * 6);
+      this.leftArmPivot.rotation.y = THREE.MathUtils.lerp(this.leftArmPivot.rotation.y, 0.28, safeDt * 5);
+      this.rightArmPivot.rotation.y = THREE.MathUtils.lerp(this.rightArmPivot.rotation.y, -0.28, safeDt * 5);
+      this.leftArmMesh.scale.z = THREE.MathUtils.lerp(this.leftArmMesh.scale.z, 0.36, safeDt * 6);
+      this.rightArmMesh.scale.z = THREE.MathUtils.lerp(this.rightArmMesh.scale.z, 0.36, safeDt * 6);
+      this.leftHandMesh.position.z = this.leftArmMesh.scale.z;
+      this.rightHandMesh.position.z = this.rightArmMesh.scale.z;
     }
 
     this.upperBody.rotation.set(this.bodyAngles.x, 0, this.bodyAngles.z);
     this.neckPivot.rotation.set(this.neckAngles.x, this.neckAngles.y, this.neckAngles.z);
+  }
+
+  _aimArm(pivot, armMesh, handMesh, tx, ty, tz) {
+    const dx = tx - pivot.position.x;
+    const dy = ty - pivot.position.y;
+    const dz = tz - pivot.position.z;
+    const horiz = Math.max(0.01, Math.hypot(dx, dz));
+    const len = clamp(Math.hypot(horiz, dy), 0.22, 0.66);
+    pivot.rotation.y = Math.atan2(dx, dz);
+    pivot.rotation.x = -Math.atan2(dy, horiz);
+    armMesh.scale.z = len;
+    handMesh.position.z = len;
   }
 
   dispose() {

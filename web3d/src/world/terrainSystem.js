@@ -10,6 +10,7 @@ export class TerrainSystem {
     this.chunks = new Map();
     this.pickups = [];
     this.overheads = [];
+    this.obstacles = [];
     this.currentChunkIdx = 0;
     this.seed = Math.random() * 1000;
     this.nextFuelZ = FUEL_CAN_INTERVAL_METERS;
@@ -61,6 +62,7 @@ export class TerrainSystem {
     this.chunks.clear();
     this.pickups = [];
     this.overheads = [];
+    this.obstacles = [];
   }
 
   sampleRoadCenterX(z) {
@@ -107,13 +109,13 @@ export class TerrainSystem {
     return (macro + ramp) * blend + ripple + bank;
   }
 
-  sampleSurfaceNormal(x, z) {
+  sampleSurfaceNormal(x, z, out = new THREE.Vector3()) {
     const e = 0.35;
     const hL = this.sampleHeight(x - e, z);
     const hR = this.sampleHeight(x + e, z);
     const hB = this.sampleHeight(x, z - e);
     const hF = this.sampleHeight(x, z + e);
-    return new THREE.Vector3(hL - hR, 2 * e, hB - hF).normalize();
+    return out.set(hL - hR, 2 * e, hB - hF).normalize();
   }
 
   updateAroundZ(playerZ) {
@@ -129,6 +131,7 @@ export class TerrainSystem {
     }
     this.pickups = this.pickups.filter((p) => !p.collected && p.chunkIdx >= this.currentChunkIdx - 1);
     this.overheads = this.overheads.filter((o) => o.chunkIdx >= this.currentChunkIdx - 1);
+    this.obstacles = this.obstacles.filter((o) => o.chunkIdx >= this.currentChunkIdx - 1);
   }
 
   animatePickups(timeSec) {
@@ -219,6 +222,9 @@ export class TerrainSystem {
       const y = this.sampleHeight(x, z);
 
       let prop;
+      let obsRadius = 0.9;
+      let obsHeight = 3.2;
+      let obsTag = 'ROADSIDE OBSTACLE';
       if (biome.id === 'valley') {
         if (i % 4 === 0) {
           prop = new THREE.Group();
@@ -227,27 +233,46 @@ export class TerrainSystem {
           const lid = new THREE.Mesh(this._sharedGeos.canLid, this._sharedMats.silver);
           lid.position.y = 3.85;
           prop.add(body, lid);
+          obsRadius = 1.15;
+          obsHeight = 3.9;
+          obsTag = 'GIANT SODA CAN';
         } else if (i % 4 === 1) {
           prop = new THREE.Mesh(this._sharedGeos.block, i % 3 === 0 ? this._sharedMats.wood : this._sharedMats.capGold);
           prop.position.y = 1.2;
           prop.rotation.y = (i * 0.7) % Math.PI;
+          obsRadius = 1.45;
+          obsHeight = 2.6;
+          obsTag = 'WOODEN BLOCK';
         } else if (i % 4 === 2) {
           prop = new THREE.Mesh(this._sharedGeos.pencil, this._sharedMats.sodaRed);
           prop.position.y = 2.4;
           prop.rotation.z = side * 0.22;
+          obsRadius = 0.55;
+          obsHeight = 4.9;
+          obsTag = 'GIANT PENCIL';
         } else {
           prop = new THREE.Mesh(this._sharedGeos.blade, this._sharedMats.grassBlade);
           prop.position.y = 1.6;
           prop.rotation.z = side * 0.16;
+          obsRadius = 0.42;
+          obsHeight = 3.4;
+          obsTag = 'GIANT STALK';
         }
       } else if (biome.id === 'desert') {
-        prop = new THREE.Mesh(i % 2 === 0 ? this._sharedGeos.blade : this._sharedGeos.block, i % 2 === 0 ? this._sharedMats.cactus : this._sharedMats.woodDark);
+        const isCactus = i % 2 === 0;
+        prop = new THREE.Mesh(isCactus ? this._sharedGeos.blade : this._sharedGeos.block, isCactus ? this._sharedMats.cactus : this._sharedMats.woodDark);
         prop.position.y = 1.6;
         prop.scale.set(1.2, 1.35, 1.2);
+        obsRadius = isCactus ? 0.52 : 1.62;
+        obsHeight = isCactus ? 4.6 : 3.5;
+        obsTag = isCactus ? 'GIANT CACTUS' : 'DESERT BLOCK';
       } else {
         prop = new THREE.Mesh(this._sharedGeos.crystal, this._sharedMats.iceCrystal);
         prop.position.y = 2.1;
         prop.rotation.z = side * 0.14;
+        obsRadius = 1.15;
+        obsHeight = 4.6;
+        obsTag = 'ICE CRYSTAL';
       }
 
       prop.position.x = x;
@@ -255,6 +280,19 @@ export class TerrainSystem {
       prop.position.y += y;
       prop.traverse((c) => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
       group.add(prop);
+
+      this.obstacles.push({
+        chunkIdx,
+        kind: 'cylinder',
+        x,
+        z,
+        radius: obsRadius,
+        halfW: obsRadius,
+        halfD: obsRadius,
+        minY: y - 0.3,
+        maxY: y + obsHeight,
+        tag: obsTag,
+      });
     }
   }
 
@@ -315,6 +353,35 @@ export class TerrainSystem {
         minZ: oz - 0.7,
         maxZ: oz + 0.7,
       });
+      // Solid AABB colliders for both vertical arch support pillars
+      const postLX = cx - ROAD_HALF_WIDTH - 0.3;
+      const postRX = cx + ROAD_HALF_WIDTH + 0.3;
+      this.obstacles.push(
+        {
+          chunkIdx,
+          kind: 'box',
+          x: postLX,
+          z: oz,
+          radius: 0.45,
+          halfW: 0.38,
+          halfD: 0.38,
+          minY: gy - 0.9,
+          maxY: gy + 3.7,
+          tag: 'BRIDGE PILLAR',
+        },
+        {
+          chunkIdx,
+          kind: 'box',
+          x: postRX,
+          z: oz,
+          radius: 0.45,
+          halfW: 0.38,
+          halfD: 0.38,
+          minY: gy - 0.9,
+          maxY: gy + 3.7,
+          tag: 'BRIDGE PILLAR',
+        }
+      );
     }
   }
 

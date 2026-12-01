@@ -239,6 +239,14 @@ html, body, #game-shell {
   gap: 10px;
 }
 
+.menu-car-stage {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: auto 0;
+}
+
 .upgrade-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(110px, 1fr)) auto;
@@ -267,10 +275,31 @@ html, body, #game-shell {
 }
 
 @media (max-width: 780px) {
+  .menu-shell {
+    flex-direction: column;
+    justify-content: flex-start;
+    overflow-y: auto;
+    overflow-x: hidden;
+    gap: 8px;
+    padding-bottom: 12px;
+    pointer-events: auto;
+  }
+  .menu-car-stage {
+    flex-wrap: wrap;
+    margin: 4px 0;
+    gap: 8px;
+  }
+  .menu-side {
+    width: 100%;
+    order: 3;
+    align-self: stretch;
+    padding: 10px 12px;
+    gap: 6px;
+  }
   .upgrade-grid {
     grid-template-columns: repeat(2, 1fr);
   }
-  .menu-side {
-    display: none;
+  .upgrade-grid > #btn-play {
+    grid-column: 1 / -1;
   }
 }

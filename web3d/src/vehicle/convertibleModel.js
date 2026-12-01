@@ -19,7 +19,11 @@ export class ConvertibleCarModel {
     this._mats = [];
     this._texs = [];
     this.wheels = []; // [FL, FR, RL, RR]
+    this.exhaustFlames = [];
+    this.headlightCones = [];
+    this.headlightConeMat = null;
     this.wheelSpinAngle = 0;
+    this._flameTime = 0;
 
     // Cockpit anchor relative to chassis
     this.hoodCamAnchor = new THREE.Object3D();
@@ -119,102 +123,169 @@ export class ConvertibleCarModel {
 
     const L = s.chassisLength;
     const W = s.chassisWidth;
+    const halfWB = s.wheelbase * 0.5;
+    const halfTW = s.trackWidth * 0.5;
+    const r = s.wheelRadius;
+    const tireWidth = Math.max(0.28, r * 0.62);
+    // Strict inward clearance accounting for full steer angle (0.44 rad) and max tire width
+    const minSteerInnerX = halfTW - (r * Math.sin(0.44) + tireWidth * 0.5 * Math.cos(0.44)) - 0.06;
+    const coreW = Math.max(0.48, Math.min(W * 0.48, minSteerInnerX * 2.0));
+
     const noseZ = L * 0.5;
     const tailZ = -L * 0.5;
+    const frontBayBack = halfWB - r - 0.14;
+    const rearBayFront = -halfWB + r + 0.14;
+    const midSpanLen = Math.max(0.44, frontBayBack - rearBayFront);
+    const midSpanZ = (frontBayBack + rearBayFront) * 0.5;
 
-    // 1. Open-top Convertible Lower Floor Pan & Underbody Frame
-    const floorPan = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(W * 0.94, 0.14, L * 0.92)), darkMetalMat);
-    floorPan.position.set(0, -0.04, 0);
-    floorPan.castShadow = true;
-    floorPan.receiveShadow = true;
-    this.chassisGroup.add(floorPan);
+    // 1. Open-top Convertible Backbone Frame + Mid-Bay Tub (carved wheel wells front/rear)
+    const floorSpine = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(coreW * 0.96, 0.14, L * 0.94)), darkMetalMat);
+    floorSpine.position.set(0, -0.04, 0);
+    floorSpine.castShadow = true;
+    floorSpine.receiveShadow = true;
+    this.chassisGroup.add(floorSpine);
 
-    // Sculpted Hood (+Z front section)
+    const midTubFloor = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(W * 0.92, 0.12, midSpanLen)), darkMetalMat);
+    midTubFloor.position.set(0, -0.03, midSpanZ);
+    midTubFloor.castShadow = true;
+    midTubFloor.receiveShadow = true;
+    this.chassisGroup.add(midTubFloor);
+
+    // Wheel-well inner mudguard plates framing carved arches cleanly
+    const wellPlateGeo = this._trackGeo(new THREE.BoxGeometry(0.04, 0.28, r * 1.65));
+    for (const wz of [halfWB, -halfWB]) {
+      const wpL = new THREE.Mesh(wellPlateGeo, darkMetalMat);
+      wpL.position.set(coreW * 0.5, 0.10, wz);
+      const wpR = new THREE.Mesh(wellPlateGeo, darkMetalMat);
+      wpR.position.set(-coreW * 0.5, 0.10, wz);
+      this.chassisGroup.add(wpL, wpR);
+    }
+
+    // Sculpted Narrow Central Hood (+Z front section between front wheel wells)
     const hoodLen = L * 0.36;
-    const hood = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(W * (isFormula ? 0.68 : 0.96), 0.32, hoodLen)), paintMat);
-    hood.position.set(0, 0.18, noseZ - hoodLen * 0.5 - 0.05);
+    const hood = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(coreW, 0.32, hoodLen)), paintMat);
+    hood.position.set(0, 0.18, noseZ - hoodLen * 0.5 - 0.04);
     hood.rotation.x = 0.055; // Slight forward slope so driver sees hood clearly
     hood.castShadow = true;
     hood.receiveShadow = true;
     this.chassisGroup.add(hood);
 
     // Hood accent racing stripe
-    const hoodStripe = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(W * 0.22, 0.02, hoodLen * 0.94)), accentMat);
-    hoodStripe.position.set(0, 0.345, noseZ - hoodLen * 0.5 - 0.04);
+    const hoodStripe = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(coreW * 0.32, 0.02, hoodLen * 0.94)), accentMat);
+    hoodStripe.position.set(0, 0.345, noseZ - hoodLen * 0.5 - 0.03);
     hoodStripe.rotation.x = 0.055;
     this.chassisGroup.add(hoodStripe);
 
-    // Front Bumper & Grille
-    const bumper = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(W * (isFormula ? 0.9 : 1.02), 0.20, 0.24)), darkMetalMat);
+    // Front Bumper & Grille tucked inside front wheel-well core
+    const bumper = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(coreW * 0.98, 0.18, 0.22)), darkMetalMat);
     bumper.position.set(0, 0.04, noseZ + 0.02);
     bumper.castShadow = true;
     this.chassisGroup.add(bumper);
 
-    const grille = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(W * 0.46, 0.14, 0.08)), chromeMat);
+    const grille = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(coreW * 0.62, 0.13, 0.08)), chromeMat);
     grille.position.set(0, 0.17, noseZ - 0.02);
     this.chassisGroup.add(grille);
 
-    // Working Headlights
-    const hlGeo = this._trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 0.08, 14));
+    // Working Headlights + Ground-Projected Volumetric Beam Cones
+    const hlGeo = this._trackGeo(new THREE.CylinderGeometry(0.095, 0.095, 0.08, 14));
     hlGeo.rotateX(Math.PI * 0.5);
-    const hlX = W * 0.35;
-    const hlL = new THREE.Mesh(hlGeo, headlightMat);
-    hlL.position.set(hlX, 0.22, noseZ - 0.01);
-    const hlR = new THREE.Mesh(hlGeo, headlightMat);
-    hlR.position.set(-hlX, 0.22, noseZ - 0.01);
-    this.chassisGroup.add(hlL, hlR);
+    const beamConeGeo = this._trackGeo(new THREE.ConeGeometry(0.85, 5.4, 16, 1, true));
+    beamConeGeo.translate(0, -2.7, 0);
+    beamConeGeo.rotateX(-Math.PI * 0.5);
+    this.headlightConeMat = this._trackMat(new THREE.MeshBasicMaterial({
+      color: '#fff9c4',
+      transparent: true,
+      opacity: 0.095,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }));
 
-    // Rear Trunk Deck (-Z rear section, totally open cabin in middle)
+    const hlX = coreW * 0.34;
+    for (const sideX of [hlX, -hlX]) {
+      const hl = new THREE.Mesh(hlGeo, headlightMat);
+      hl.position.set(sideX, 0.22, noseZ - 0.01);
+      const cone = new THREE.Mesh(beamConeGeo, this.headlightConeMat);
+      cone.position.set(sideX, 0.22, noseZ + 0.04);
+      cone.rotation.x = 0.075; // Aimed subtly downward onto road ahead
+      this.chassisGroup.add(hl, cone);
+      this.headlightCones.push(cone);
+    }
+
+    // Rear Trunk Deck (-Z rear section tucked cleanly inside rear wheel arches)
     const rearLen = L * 0.28;
-    const rearDeck = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(W * 0.96, 0.38, rearLen)), paintMat);
-    rearDeck.position.set(0, 0.22, tailZ + rearLen * 0.5 + 0.04);
+    const rearDeck = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(coreW, 0.36, rearLen)), paintMat);
+    rearDeck.position.set(0, 0.21, tailZ + rearLen * 0.5 + 0.04);
     rearDeck.castShadow = true;
     rearDeck.receiveShadow = true;
     this.chassisGroup.add(rearDeck);
 
-    // Optional sporty rear wing / spoiler on rally, cyber, formula
+    // Sporty rear wing / spoiler elevated safely above max rear tire travel on rally, cyber, formula
     if (s.id === 'rally' || s.id === 'cyber' || s.id === 'formula') {
-      const pylonGeo = this._trackGeo(new THREE.BoxGeometry(0.06, 0.22, 0.14));
+      const wingY = Math.max(0.62, 0.28 + r + 0.08);
+      const pylonH = Math.max(0.22, wingY - 0.38);
+      const pylonGeo = this._trackGeo(new THREE.BoxGeometry(0.055, pylonH, 0.14));
       const pL = new THREE.Mesh(pylonGeo, darkMetalMat);
-      pL.position.set(W * 0.28, 0.50, tailZ + 0.16);
+      pL.position.set(coreW * 0.34, 0.38 + pylonH * 0.5, tailZ + 0.16);
       const pR = new THREE.Mesh(pylonGeo, darkMetalMat);
-      pR.position.set(-W * 0.28, 0.50, tailZ + 0.16);
-      const wing = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(W * 1.04, 0.05, 0.28)), accentMat);
-      wing.position.set(0, 0.62, tailZ + 0.12);
+      pR.position.set(-coreW * 0.34, 0.38 + pylonH * 0.5, tailZ + 0.16);
+      const wing = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(W * 0.96, 0.05, 0.28)), accentMat);
+      wing.position.set(0, wingY, tailZ + 0.12);
       wing.rotation.x = 0.08;
       wing.castShadow = true;
       this.chassisGroup.add(pL, pR, wing);
     }
 
-    // Rear Bumper + Twin Chrome Exhaust + Working Brake Lights
-    const rBumper = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(W * 1.0, 0.18, 0.22)), darkMetalMat);
+    // Rear Bumper + Twin Chrome Exhausts + Nitro Flame Cones + Working Brake Lights
+    const rBumper = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(coreW * 0.96, 0.18, 0.20)), darkMetalMat);
     rBumper.position.set(0, 0.06, tailZ - 0.01);
     this.chassisGroup.add(rBumper);
 
-    const blGeo = this._trackGeo(new THREE.BoxGeometry(0.28, 0.10, 0.06));
+    const blGeo = this._trackGeo(new THREE.BoxGeometry(coreW * 0.26, 0.095, 0.06));
     const blL = new THREE.Mesh(blGeo, this.brakeMat);
-    blL.position.set(W * 0.34, 0.26, tailZ + 0.03);
+    blL.position.set(coreW * 0.32, 0.25, tailZ + 0.03);
     const blR = new THREE.Mesh(blGeo, this.brakeMat);
-    blR.position.set(-W * 0.34, 0.26, tailZ + 0.03);
+    blR.position.set(-coreW * 0.32, 0.25, tailZ + 0.03);
     this.chassisGroup.add(blL, blR);
 
-    const exGeo = this._trackGeo(new THREE.CylinderGeometry(0.05, 0.05, 0.16, 10));
+    const exGeo = this._trackGeo(new THREE.CylinderGeometry(0.048, 0.048, 0.16, 10));
     exGeo.rotateX(Math.PI * 0.5);
-    const exL = new THREE.Mesh(exGeo, chromeMat);
-    exL.position.set(W * 0.22, 0.02, tailZ - 0.11);
-    const exR = new THREE.Mesh(exGeo, chromeMat);
-    exR.position.set(-W * 0.22, 0.02, tailZ - 0.11);
-    this.chassisGroup.add(exL, exR);
+    // Base sits at tailpipe (z = 0) and sharp tip tapers backward (-Z)
+    const flameOuterGeo = this._trackGeo(new THREE.ConeGeometry(0.072, 0.58, 10));
+    flameOuterGeo.translate(0, 0.29, 0);
+    flameOuterGeo.rotateX(-Math.PI * 0.5);
+    const flameOuterMat = this._trackMat(new THREE.MeshBasicMaterial({
+      color: '#00e5ff', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false,
+    }));
+    const flameInnerGeo = this._trackGeo(new THREE.ConeGeometry(0.038, 0.34, 8));
+    flameInnerGeo.translate(0, 0.17, 0);
+    flameInnerGeo.rotateX(-Math.PI * 0.5);
+    const flameInnerMat = this._trackMat(new THREE.MeshBasicMaterial({
+      color: '#fff59d', transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false,
+    }));
 
-    // Open Cabin Low Side Doors (open-top convertible beltline)
+    for (const exSide of [coreW * 0.22, -coreW * 0.22]) {
+      const ex = new THREE.Mesh(exGeo, chromeMat);
+      ex.position.set(exSide, 0.02, tailZ - 0.11);
+      const flameGroup = new THREE.Group();
+      flameGroup.position.set(exSide, 0.02, tailZ - 0.19);
+      const fOut = new THREE.Mesh(flameOuterGeo, flameOuterMat);
+      const fIn = new THREE.Mesh(flameInnerGeo, flameInnerMat);
+      flameGroup.add(fOut, fIn);
+      flameGroup.visible = false;
+      this.chassisGroup.add(ex, flameGroup);
+      this.exhaustFlames.push(flameGroup);
+    }
+
+    // Open Cabin Low Side Doors clamped cleanly between front & rear wheel arch envelopes
     const cabinLen = L * 0.42;
     const cabinCenterZ = noseZ - hoodLen - cabinLen * 0.48;
-    const doorGeo = this._trackGeo(new THREE.BoxGeometry(0.11, 0.34, cabinLen));
+    const doorGeo = this._trackGeo(new THREE.BoxGeometry(0.11, 0.34, midSpanLen));
     const leftDoor = new THREE.Mesh(doorGeo, paintMat);
-    leftDoor.position.set(W * 0.45, 0.18, cabinCenterZ);
+    leftDoor.position.set(W * 0.45, 0.18, midSpanZ);
     leftDoor.castShadow = true;
     const rightDoor = new THREE.Mesh(doorGeo, paintMat);
-    rightDoor.position.set(-W * 0.45, 0.18, cabinCenterZ);
+    rightDoor.position.set(-W * 0.45, 0.18, midSpanZ);
     rightDoor.castShadow = true;
     this.chassisGroup.add(leftDoor, rightDoor);
 
@@ -340,6 +411,8 @@ export class ConvertibleCarModel {
     // Exposed Driver with protruding helmet sitting high in convertible seat
     this.driver = new DriverRagdoll(s.accentColor);
     this.driver.root.position.set(seatX, 0.12, cabinCenterZ - 0.06);
+    // Align hand IK targets directly to steeringWheel center inside upperBody coords
+    this.driver.setSteeringTarget(0, 0.38 - (0.12 + 0.14), (dashZ - 0.22) - (cabinCenterZ - 0.06));
     this.chassisGroup.add(this.driver.root);
 
     // Close Hood / Action Cam mounted just behind/above helmet looking over hood & front suspension
@@ -347,8 +420,6 @@ export class ConvertibleCarModel {
     this.chassisGroup.add(this.hoodCamAnchor);
 
     // Independent 4-Wheel Spring-Damper Assemblies (FL, FR, RL, RR)
-    const halfWB = s.wheelbase * 0.5;
-    const halfTW = s.trackWidth * 0.5;
     const mountY = 0.12;
     this._buildWheelAssembly(+halfTW, mountY, +halfWB, true, accentMat, darkMetalMat, chromeMat);  // 0: FL
     this._buildWheelAssembly(-halfTW, mountY, +halfWB, true, accentMat, darkMetalMat, chromeMat);  // 1: FR
@@ -359,7 +430,7 @@ export class ConvertibleCarModel {
   _buildWheelAssembly(mountX, mountY, mountZ, isFront, accentMat, darkMetalMat, chromeMat) {
     const s = this.spec;
     const sign = mountX >= 0 ? 1 : -1;
-    const innerX = sign * (s.chassisWidth * 0.36);
+    const innerX = sign * Math.min(s.chassisWidth * 0.24, s.trackWidth * 0.32);
     const armLen = Math.abs(mountX - innerX);
     const r = s.wheelRadius;
     const tireWidth = Math.max(0.28, r * 0.62);
@@ -381,22 +452,23 @@ export class ConvertibleCarModel {
     armPivot.add(armBar);
     this.chassisGroup.add(armPivot);
 
-    // Visible Hydraulic Damper + Coil Spring spanning topAnchor -> wheel Hub
+    // Visible Hydraulic Damper + Continuous Telescoping Piston + Coil Spring
     const strutPivot = new THREE.Group();
     strutPivot.position.copy(topAnchor.position);
     const springGroup = new THREE.Group();
 
-    const upperTube = new THREE.Mesh(this._trackGeo(new THREE.CylinderGeometry(0.042, 0.042, 0.28, 10)), chromeMat);
-    upperTube.position.y = -0.14;
-    const lowerPiston = new THREE.Mesh(this._trackGeo(new THREE.CylinderGeometry(0.026, 0.026, 0.36, 10)), darkMetalMat);
-    lowerPiston.position.y = -0.32;
+    const upperTube = new THREE.Mesh(this._trackGeo(new THREE.CylinderGeometry(0.044, 0.044, 0.32, 10)), chromeMat);
+    upperTube.position.y = -0.16;
+    // Unit-height cylinder scaled dynamically to exact strutLen every frame (zero gap on droop)
+    const lowerPiston = new THREE.Mesh(this._trackGeo(new THREE.CylinderGeometry(0.026, 0.026, 1.0, 10)), darkMetalMat);
+    lowerPiston.position.y = -0.5;
 
     // 4 Stacked glowing spring rings that squeeze together when compressed
     const coilRings = [];
     for (let i = 0; i < 4; i++) {
       const ring = new THREE.Mesh(this._trackGeo(new THREE.TorusGeometry(0.064, 0.015, 7, 14)), accentMat);
       ring.rotation.x = Math.PI * 0.5;
-      ring.position.y = -0.12 - i * 0.075;
+      ring.position.y = -0.12 - i * 0.085;
       springGroup.add(ring);
       coilRings.push(ring);
     }
@@ -457,6 +529,7 @@ export class ConvertibleCarModel {
       topY: mountY + 0.28,
       armPivot,
       strutPivot,
+      lowerPiston,
       springGroup,
       hubPivot,
       steerPivot,
@@ -464,11 +537,16 @@ export class ConvertibleCarModel {
     });
   }
 
+  updateVisuals(state, dt = 0.016) {
+    this.syncFromPhysics(state, dt);
+  }
+
   /**
-   * Synchronizes chassis pose, independent 4-wheel travel into arches, struts,
-   * steering wheel, brake lights, speedometer needle, and driver ragdoll.
+   * Synchronizes chassis pose, independent 4-wheel travel into arches, continuous struts,
+   * steering wheel, brake lights, nitro exhaust flames, headlights, speedometer, and driver ragdoll.
    */
   syncFromPhysics(state, dt = 0.016) {
+    this._flameTime += dt;
     this.root.position.copy(state.pos);
     this.chassisGroup.rotation.order = 'YXZ';
     this.chassisGroup.rotation.set(state.pitch, state.yaw, state.roll);
@@ -487,12 +565,17 @@ export class ConvertibleCarModel {
       const dy = hubY - (w.mountY - 0.08);
       w.armPivot.rotation.z = Math.atan2(dy, w.armLen) * w.sign;
 
-      // Strut tilts smoothly toward hub & coil spring scales inversely with compression
+      // Strut tilts cleanly toward hub & telescoping lowerPiston spans topAnchor -> hubPivot seamlessly
       const strutDx = w.mountX - w.innerX;
       const strutDy = hubY - w.topY;
-      const strutLen = Math.max(0.2, Math.hypot(strutDx, strutDy));
+      const strutLen = Math.max(0.24, Math.hypot(strutDx, strutDy));
       w.strutPivot.rotation.z = Math.atan2(strutDx, -strutDy);
-      w.springGroup.scale.y = THREE.MathUtils.clamp(strutLen / 0.56, 0.36, 1.32);
+
+      const pistonStart = 0.16;
+      const pistonLen = Math.max(0.08, strutLen - pistonStart);
+      w.lowerPiston.scale.y = pistonLen;
+      w.lowerPiston.position.y = -(pistonStart + pistonLen * 0.5);
+      w.springGroup.scale.y = THREE.MathUtils.clamp(strutLen / 0.52, 0.36, 1.85);
 
       // Front wheels steer cleanly
       if (w.isFront) w.steerPivot.rotation.y = state.steerAngle;
@@ -509,6 +592,22 @@ export class ConvertibleCarModel {
     // Brighten brake lights when braking
     if (this.brakeMat) {
       this.brakeMat.emissiveIntensity = state.isBraking ? 2.8 : 0.45;
+    }
+
+    // Dynamic Nitro exhaust flames
+    const nitroOn = !state.isDriverDead && Boolean(state.nitroActive || state.nitroTimer > 0);
+    for (let i = 0; i < this.exhaustFlames.length; i++) {
+      const f = this.exhaustFlames[i];
+      f.visible = nitroOn;
+      if (nitroOn) {
+        const flicker = 0.85 + Math.sin(this._flameTime * 48 + i * 2.1) * 0.25 + Math.random() * 0.2;
+        f.scale.set(0.9 + flicker * 0.18, 0.9 + flicker * 0.18, flicker);
+      }
+    }
+
+    // Headlight ground cone visibility
+    if (this.headlightConeMat) {
+      this.headlightConeMat.opacity = state.isDriverDead ? 0.02 : 0.095;
     }
 
     // Update exposed driver G-force & ragdoll physics

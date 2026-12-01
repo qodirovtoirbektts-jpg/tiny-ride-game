@@ -65,6 +65,15 @@ export default defineConfig(() => {
       emptyOutDir: true,
       sourcemap: false,
       target: 'es2020',
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/three') || id.includes('node_modules\\three')) {
+              return 'three-vendor';
+            }
+          },
+        },
+      },
     },
     plugins: [copyDeployAssetsPlugin()],
   };
