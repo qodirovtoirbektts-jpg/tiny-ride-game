@@ -1,8 +1,9 @@
-[gd_scene load_steps=7 format=3]
+[gd_scene load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://scripts/vehicle/vehicle_base.gd" id="1_base"]
 [ext_resource type="Script" path="res://scripts/vehicle/vehicle_visual.gd" id="2_body"]
 [ext_resource type="Script" path="res://scripts/vehicle/wheel_visual.gd" id="3_wheel"]
+[ext_resource type="Script" path="res://scripts/vehicle/driver_visual.gd" id="4_driver"]
 
 [sub_resource type="RectangleShape2D" id="RectangleShape2D_chassis"]
 size = Vector2(126, 36)
@@ -31,8 +32,11 @@ shape = SubResource("RectangleShape2D_chassis")
 [node name="BodyVisual" type="Node2D" parent="Chassis"]
 script = ExtResource("2_body")
 
+[node name="DriverVisual" type="Node2D" parent="Chassis"]
+script = ExtResource("4_driver")
+
 [node name="RoofSensor" type="Area2D" parent="Chassis"]
-position = Vector2(0, -30)
+position = Vector2(0, -38)
 collision_layer = 16
 collision_mask = 1
 monitoring = true

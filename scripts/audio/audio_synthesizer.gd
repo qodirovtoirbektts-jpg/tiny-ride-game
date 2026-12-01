@@ -172,6 +172,27 @@ static func build_crash_sound() -> AudioStreamWAV:
 	return make_wav(samples, false)
 
 
+static func build_neck_snap_sound() -> AudioStreamWAV:
+	var total: int = int(0.24 * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(total)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 2026
+	var p1: float = 0.0
+	var p2: float = 0.0
+	for i: int in range(total):
+		var t: float = float(i) / float(MIX_RATE)
+		p1 += TAU * 1950.0 * exp(-t * 45.0) / float(MIX_RATE)
+		p2 += TAU * 920.0 / float(MIX_RATE)
+		var env1: float = exp(-t * 68.0) if t < 0.06 else 0.0
+		var t2: float = maxf(t - 0.062, 0.0)
+		var env2: float = exp(-t2 * 42.0) if t >= 0.062 else 0.0
+		var crack: float = (sin(p1) * 0.55 + rng.randf_range(-0.85, 0.85)) * env1
+		var crunch: float = (sin(p2) * 0.5 + rng.randf_range(-0.9, 0.9)) * env2
+		samples[i] = clampf(crack + crunch, -0.98, 0.98)
+	return make_wav(samples, false)
+
+
 static func synthesize_sound_bank() -> Dictionary:
 	var chime_freqs: Array[float] = [523.25, 659.25, 783.99, 1046.5]
 	return {
@@ -185,6 +206,7 @@ static func synthesize_sound_bank() -> Dictionary:
 		"stunt": build_chord_chime(chime_freqs, 0.28),
 		"nitro": build_noise_whoosh(0.45),
 		"crash": build_crash_sound(),
+		"neck_snap": build_neck_snap_sound(),
 		"click": build_tone_sweep(620.0, 460.0, 0.05, 0.35, "triangle"),
 		"low_fuel": build_tone_sweep(880.0, 880.0, 0.10, 0.40, "square"),
 		"tick": build_tone_sweep(540.0, 540.0, 0.08, 0.45, "triangle"),

@@ -545,6 +545,31 @@ func _run_all_tests() -> void:
 	game_mgr.set("is_gas_pressed", false)
 	game_mgr.set("is_brake_pressed", false)
 
+	# 17. Realistic Suspension, Open-Top Driver Neck Snap & Multi-Mode Cockpit Camera
+	var groove_r: GrooveJoint2D = veh.get_node("RearGroove") as GrooveJoint2D
+	_assert_near(groove_r.length, 42.0, 0.1, "Progressive suspension travel extended to 42px")
+	var drv_node: Node2D = veh.get_node("Chassis/DriverVisual") as Node2D
+	_assert_true(drv_node != null and not bool(drv_node.get("neck_broken")), "Open-top DriverVisual mounted with intact neck")
+	_assert_true((audio_mgr.get("_sounds") as Dictionary).has("neck_snap"), "AudioManager synthesizes neck_snap crack SFX")
+
+	var cockpit: CanvasLayer = main_inst.get_node("CockpitOverlay") as CanvasLayer
+	var cam_btn: Button = hud.get("_cam_btn") as Button
+	_assert_true(cam_btn.custom_minimum_size.x >= 64.0 and cam_btn.custom_minimum_size.y >= 64.0, "Camera switch button meets 64x64 touch target")
+	game_mgr.call("set_camera_mode", 0)
+	_assert_true(not cockpit.visible and not world.get_node("GameCamera").get("ignore_rotation") == false, "Mode 0 (TASHQI) uses horizontal exterior chase cam")
+	game_mgr.call("cycle_camera_mode")
+	_assert_true(int(game_mgr.get("camera_mode")) == 1 and cam_btn.text.contains("USTIDAN"), "Mode 1 switches to USTIDAN overhead cam")
+	game_mgr.call("cycle_camera_mode")
+	_assert_true(int(game_mgr.get("camera_mode")) == 2 and cockpit.visible and not (veh.get_node("Chassis/BodyVisual") as Node2D).visible, "Mode 2 switches to ICHIDAN Cockpit View with interior overlay")
+	game_mgr.call("set_camera_mode", 0)
+
+	backend_svc.set("force_offline_for_test", true)
+	veh.call("_trigger_crash")
+	_assert_true(bool(drv_node.get("neck_broken")), "Crash triggers driver neck-snap state")
+	veh.call("reset_for_revive", Vector2(120.0, float(tgen.call("sample_height_at", 120.0)) - 55.0))
+	_assert_true(not bool(drv_node.get("neck_broken")), "Revive restores intact driver neck")
+	backend_svc.set("force_offline_for_test", false)
+
 	main_inst.queue_free()
 	await process_frame
 

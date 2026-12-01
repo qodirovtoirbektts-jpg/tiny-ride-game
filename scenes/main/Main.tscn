@@ -1,4 +1,4 @@
-[gd_scene load_steps=12 format=3]
+[gd_scene load_steps=13 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
 [ext_resource type="PackedScene" path="res://scenes/world/GameWorld.tscn" id="2_world"]
@@ -11,11 +11,15 @@
 [ext_resource type="PackedScene" path="res://scenes/ui/SettingsModal.tscn" id="9_set"]
 [ext_resource type="PackedScene" path="res://scenes/ui/AdOverlay.tscn" id="10_ad"]
 [ext_resource type="PackedScene" path="res://scenes/ui/DebugOverlay.tscn" id="11_dbg"]
+[ext_resource type="PackedScene" path="res://scenes/ui/CockpitOverlay.tscn" id="12_cockpit"]
 
 [node name="Main" type="Node"]
 script = ExtResource("1_main")
 
 [node name="GameWorld" parent="." instance=ExtResource("2_world")]
+
+[node name="CockpitOverlay" parent="." instance=ExtResource("12_cockpit")]
+visible = false
 
 [node name="UILayer" type="CanvasLayer" parent="."]
 layer = 10

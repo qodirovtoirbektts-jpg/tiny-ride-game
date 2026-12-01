@@ -104,7 +104,7 @@ func refresh_results() -> void:
 		_title_label.text = "OUT OF FUEL!"
 		_title_label.add_theme_color_override("font_color", Color("#FFCA28"))
 	else:
-		_title_label.text = "DRIVER DOWN!"
+		_title_label.text = "DRIVER DOWN! (NECK BROKEN)"
 		_title_label.add_theme_color_override("font_color", Color("#FF5252"))
 
 	var lines: Array[String] = [

@@ -185,6 +185,7 @@ func play_stunt(combo_count: int) -> void:
 	_play_sfx("stunt", clampf(1.0 + float(maxi(combo_count - 1, 0)) * 0.14, 1.0, 1.8), -2.0)
 func play_nitro() -> void: _play_sfx("nitro", 1.1, -3.0)
 func play_crash() -> void: _play_sfx("crash", 1.0, -2.0)
+func play_neck_snap() -> void: _play_sfx("neck_snap", 1.0, 0.0)
 func play_out_of_fuel() -> void: _play_sfx("low_fuel", 0.72, -3.0)
 func play_low_fuel_warning() -> void:
 	var now: int = Time.get_ticks_msec()

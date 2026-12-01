@@ -4,6 +4,7 @@ extends Node
 
 enum State { BOOT, MENU, COUNTDOWN, PLAYING, PAUSED, GAME_OVER }
 enum GameOverReason { NONE, CRASH, OUT_OF_FUEL }
+enum CameraMode { EXTERIOR_CHASE, ROOF_OVERHEAD, COCKPIT_INTERIOR }
 
 signal state_changed(new_state: State, previous_state: State)
 signal coins_changed(new_coins: int)
@@ -15,11 +16,13 @@ signal run_metrics_updated(distance_m: float, score: int, run_coins: int, fuel_r
 signal stunt_triggered(title: String, coin_bonus: int, score_bonus: int, combo_count: int)
 signal revive_requested
 signal leaderboard_loaded(entries: Array)
+signal camera_mode_changed(new_mode: int)
 
 const EconomyHelper: Script = preload("res://scripts/core/economy_helper.gd")
 
 var current_state: State = State.BOOT
 var last_game_over_reason: GameOverReason = GameOverReason.NONE
+var camera_mode: int = CameraMode.EXTERIOR_CHASE
 var run_distance_m: float = 0.0
 var run_score: int = 0
 var run_coins: int = 0
@@ -170,6 +173,10 @@ func execute_revive() -> void:
 	transition_to(State.PLAYING)
 
 func get_fuel_ratio() -> float: return clampf(run_fuel_seconds / maxf(run_max_fuel_seconds, 0.01), 0.0, 1.0)
+func cycle_camera_mode() -> void: set_camera_mode((camera_mode + 1) % 3)
+func set_camera_mode(new_mode: int) -> void:
+	camera_mode = clampi(new_mode, 0, 2)
+	camera_mode_changed.emit(camera_mode)
 func vibrate(duration_ms: int) -> void:
 	if SaveManager.get_setting("vibration") and (OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios")):
 		Input.vibrate_handheld(duration_ms)

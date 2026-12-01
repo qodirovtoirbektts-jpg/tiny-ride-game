@@ -18,6 +18,7 @@ var _biome_label: Label
 var _countdown_label: Label
 var _stunt_label: Label
 var _nudge_btn: Button
+var _cam_btn: Button
 var _brake_pedal: Control
 var _gas_pedal: Control
 
@@ -41,10 +42,12 @@ func _ready() -> void:
 	_countdown_label = refs["countdown_label"] as Label
 	_stunt_label = refs["stunt_label"] as Label
 	_nudge_btn = refs["nudge_btn"] as Button
+	_cam_btn = refs["cam_btn"] as Button
 	_brake_pedal = refs["brake_pedal"] as Control
 	_gas_pedal = refs["gas_pedal"] as Control
 
 	(refs["pause_btn"] as Button).pressed.connect(func() -> void: AudioManager.play_ui_click(); pause_pressed.emit())
+	_cam_btn.pressed.connect(func() -> void: AudioManager.play_ui_click(); GameManager.cycle_camera_mode())
 	_nudge_btn.pressed.connect(func() -> void: AudioManager.play_ui_click(); nudge_pressed.emit())
 	_brake_pedal.connect("pedal_state_changed", func(p: bool) -> void: GameManager.is_brake_pressed = p)
 	_gas_pedal.connect("pedal_state_changed", func(p: bool) -> void: GameManager.is_gas_pressed = p)
@@ -54,6 +57,8 @@ func _ready() -> void:
 	GameManager.run_metrics_updated.connect(_on_run_metrics_updated)
 	GameManager.stunt_triggered.connect(_on_stunt_triggered)
 	GameManager.state_changed.connect(_on_state_changed)
+	GameManager.camera_mode_changed.connect(_on_camera_mode_changed)
+	_on_camera_mode_changed(GameManager.camera_mode)
 
 
 func reset_hud() -> void:
@@ -142,3 +147,12 @@ func _on_run_metrics_updated(distance_m: float, score: int, run_coins: int, _fue
 
 func _on_stunt_triggered(title: String, _coin_bonus: int, _score_bonus: int, _combo: int) -> void:
 	show_announcement(title, Color("#69F0AE") if title == "PERFECT!" else Color("#FFEB3B"))
+
+
+func _on_camera_mode_changed(mode: int) -> void:
+	var labels: Array[String] = ["TASHQI", "USTIDAN", "ICHIDAN"]
+	var name_txt: String = labels[clampi(mode, 0, 2)]
+	if _cam_btn != null:
+		_cam_btn.text = "CAM\n" + name_txt
+	if visible and GameManager.current_state == GameManager.State.PLAYING:
+		show_announcement("CAM: " + name_txt, Color("#4FC3F7"))

@@ -136,6 +136,13 @@ static func _build_top_hud(root_vbox: VBoxContainer, refs: Dictionary) -> void:
 	sp_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_hbox.add_child(sp_r)
 
+	var cam_btn: Button = Button.new()
+	cam_btn.text = "CAM\nTASHQI"
+	cam_btn.add_theme_font_size_override("font_size", 13)
+	UIThemeHelper.style_button(cam_btn, Color("#1565C0"), Color.WHITE, 14, Vector2(76, 68))
+	top_hbox.add_child(cam_btn)
+	refs["cam_btn"] = cam_btn
+
 	var pause_btn: Button = Button.new()
 	pause_btn.text = "||"
 	pause_btn.add_theme_font_size_override("font_size", 22)

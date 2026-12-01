@@ -11,6 +11,7 @@ const StuntTracker: Script = preload("res://scripts/vehicle/vehicle_stunt_tracke
 
 @onready var chassis: RigidBody2D = $Chassis
 @onready var body_visual: Node2D = $Chassis/BodyVisual
+@onready var driver_visual: Node2D = $Chassis/DriverVisual
 @onready var roof_sensor: Area2D = $Chassis/RoofSensor
 @onready var nitro_particles: CPUParticles2D = $Chassis/NitroParticles
 @onready var spark_particles: CPUParticles2D = $Chassis/SparkParticles
@@ -38,6 +39,7 @@ var _last_ground_normal: Vector2 = Vector2.UP
 var _stuck_timer: float = 0.0
 var _is_stuck_emitted: bool = false
 var _out_of_fuel_coast_timer: float = 0.0
+var _prev_vel_y: float = 0.0
 
 
 func _ready() -> void:
@@ -47,6 +49,16 @@ func _ready() -> void:
 	_wheels = [rear_wheel, front_wheel]
 	roof_sensor.body_entered.connect(func(_b: Node2D) -> void: _roof_overlap_count += 1)
 	roof_sensor.body_exited.connect(func(_b: Node2D) -> void: _roof_overlap_count = maxi(_roof_overlap_count - 1, 0))
+	GameManager.camera_mode_changed.connect(_on_camera_mode_changed)
+	_on_camera_mode_changed(GameManager.camera_mode)
+
+
+func _on_camera_mode_changed(mode: int) -> void:
+	var show_ext: bool = mode != GameManager.CameraMode.COCKPIT_INTERIOR
+	body_visual.visible = show_ext
+	driver_visual.visible = show_ext
+	rear_wheel.visible = show_ext
+	front_wheel.visible = show_ext
 
 
 func setup_vehicle(p_vehicle_id: String, upgrades: Dictionary) -> void:
@@ -71,7 +83,9 @@ func _reset_runtime_flags() -> void:
 	_stuck_timer = 0.0
 	_set_stuck(false)
 	_out_of_fuel_coast_timer = 0.0
+	_prev_vel_y = 0.0
 	nitro_timer = 0.0
+	driver_visual.call("reset_driver")
 	_stunts.call("reset", chassis.rotation)
 
 
@@ -98,6 +112,10 @@ func _physics_process(delta: float) -> void:
 		_spawn_grace_timer -= delta
 
 	_update_ground_rays()
+	RigBuilder.apply_suspension_dynamics(self, delta)
+	var vert_g: float = (chassis.linear_velocity.y - _prev_vel_y) / maxf(delta, 0.001)
+	_prev_vel_y = chassis.linear_velocity.y
+	driver_visual.call("update_dynamics", delta, vert_g, chassis.angular_velocity)
 	body_visual.call("update_suspension_points", chassis.to_local(rear_wheel.global_position), chassis.to_local(front_wheel.global_position), nitro_timer > 0.0)
 
 	if _is_crashed or GameManager.current_state != GameManager.State.PLAYING:
@@ -180,6 +198,9 @@ func _trigger_crash() -> void:
 		return
 	_is_crashed = true
 	_set_stuck(false)
+	driver_visual.call("trigger_neck_snap", 1.0 if chassis.angular_velocity >= 0.0 else -1.0)
+	spark_particles.restart()
+	AudioManager.play_neck_snap()
 	crashed.emit()
 	GameManager.trigger_game_over(GameManager.GameOverReason.CRASH)
 

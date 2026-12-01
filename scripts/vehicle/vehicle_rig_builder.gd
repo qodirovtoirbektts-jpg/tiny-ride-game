@@ -30,9 +30,9 @@ static func setup_rig(v: Node2D, vehicle_id: String, stats: Dictionary) -> void:
 	ch_col.shape = ch_shape
 
 	var roof_shape: RectangleShape2D = RectangleShape2D.new()
-	roof_shape.size = Vector2(c_size.x * 0.56, 16.0)
+	roof_shape.size = Vector2(c_size.x * 0.48, 22.0)
 	roof_col.shape = roof_shape
-	roof_sensor.position = Vector2(0.0, -c_size.y * 0.5 - 12.0)
+	roof_sensor.position = Vector2(-c_size.x * 0.04, -c_size.y * 0.5 - 24.0)
 
 	var wheel_mat: PhysicsMaterial = PhysicsMaterial.new()
 	wheel_mat.friction = float(stats["tire_friction"])
@@ -67,6 +67,9 @@ static func setup_rig(v: Node2D, vehicle_id: String, stats: Dictionary) -> void:
 	(v.get_node("GroundRayRear") as RayCast2D).target_position = Vector2(0.0, w_radius + 12.0)
 	(v.get_node("GroundRayFront") as RayCast2D).target_position = Vector2(0.0, w_radius + 12.0)
 	v.get_node("Chassis/BodyVisual").call("configure", vehicle_id, stats)
+	var drv: Node2D = v.get_node_or_null("Chassis/DriverVisual") as Node2D
+	if drv != null:
+		drv.call("configure", Vector2(-c_size.x * 0.06, -c_size.y * 0.42), (stats["primary_color"] as Color).darkened(0.28), stats["accent_color"] as Color)
 	v.get_node("RearWheel/WheelVisual").call("configure", w_radius, stats["accent_color"] as Color)
 	v.get_node("FrontWheel/WheelVisual").call("configure", w_radius, stats["accent_color"] as Color)
 	var nitro: CPUParticles2D = v.get_node("Chassis/NitroParticles") as CPUParticles2D
@@ -109,8 +112,8 @@ static func configure_joints_at(v: Node2D, stats: Dictionary, origin: Vector2) -
 		j.node_b = NodePath("")
 		j.rotation = 0.0
 
-	rg.position = origin + Vector2(-w_ox, w_oy - 20.0); rg.length = 34.0; rg.initial_offset = 20.0
-	fg.position = origin + Vector2(w_ox, w_oy - 20.0); fg.length = 34.0; fg.initial_offset = 20.0
+	rg.position = origin + Vector2(-w_ox, w_oy - 24.0); rg.length = 42.0; rg.initial_offset = 24.0
+	fg.position = origin + Vector2(w_ox, w_oy - 24.0); fg.length = 42.0; fg.initial_offset = 24.0
 	rs.position = origin + Vector2(-w_ox, w_oy - rest_len); rs.length = rest_len; rs.rest_length = rest_len; rs.stiffness = stiffness; rs.damping = damping
 	fs.position = origin + Vector2(w_ox, w_oy - rest_len); fs.length = rest_len; fs.rest_length = rest_len; fs.stiffness = stiffness; fs.damping = damping
 	rp.position = origin + Vector2(-w_ox, w_oy); rp.softness = 0.05
@@ -182,3 +185,22 @@ static func apply_drive_controls(v: Node2D, delta: float, gas_pressed: bool, bra
 	else:
 		wheels[0].angular_damp = 1.0
 		wheels[1].angular_damp = 1.0
+
+
+static func apply_suspension_dynamics(v: Node2D, _delta: float) -> void:
+	var stats: Dictionary = v.get("stats") as Dictionary
+	var chassis: RigidBody2D = v.get("chassis") as RigidBody2D
+	var w_ox: float = float(stats.get("wheel_offset_x", 42.0))
+	var w_oy: float = float(stats.get("wheel_offset_y", 24.0))
+	var stiff: float = float(stats.get("spring_stiffness", 560.0))
+	var wheels: Array[RigidBody2D] = v.get("_wheels") as Array[RigidBody2D]
+	var offsets_x: Array[float] = [-w_ox, w_ox]
+	for i: int in range(2):
+		var wh_local: Vector2 = chassis.to_local(wheels[i].global_position)
+		var travel: float = w_oy - wh_local.y
+		if travel > 10.0:
+			var comp: float = clampf((travel - 10.0) / 14.0, 0.0, 1.0)
+			var up_dir: Vector2 = Vector2.UP.rotated(chassis.global_rotation)
+			var boost: Vector2 = up_dir * (comp * comp * stiff * 2.4)
+			chassis.apply_force(boost, Vector2(offsets_x[i], 0.0).rotated(chassis.global_rotation))
+			wheels[i].apply_central_force(-boost * 0.45)

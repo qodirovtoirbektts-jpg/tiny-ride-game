@@ -5,6 +5,7 @@ extends Control
 var _vehicle_id: String = "buggy"
 var _stats: Dictionary = {}
 var _body_visual: Node2D
+var _driver_visual: Node2D
 var _rear_wheel: Node2D
 var _front_wheel: Node2D
 var _stage: Node2D
@@ -19,6 +20,7 @@ func _ready() -> void:
 	add_child(_stage)
 
 	var body_script: Script = load("res://scripts/vehicle/vehicle_visual.gd") as Script
+	var driver_script: Script = load("res://scripts/vehicle/driver_visual.gd") as Script
 	var wheel_script: Script = load("res://scripts/vehicle/wheel_visual.gd") as Script
 
 	_rear_wheel = Node2D.new()
@@ -28,6 +30,10 @@ func _ready() -> void:
 	_front_wheel = Node2D.new()
 	_front_wheel.set_script(wheel_script)
 	_stage.add_child(_front_wheel)
+
+	_driver_visual = Node2D.new()
+	_driver_visual.set_script(driver_script)
+	_stage.add_child(_driver_visual)
 
 	_body_visual = Node2D.new()
 	_body_visual.set_script(body_script)
@@ -60,6 +66,8 @@ func set_vehicle(p_id: String, eff_stats: Dictionary, p_locked: bool) -> void:
 	_front_wheel.call("configure", w_r, accent)
 	_body_visual.call("configure", _vehicle_id, _stats)
 	_body_visual.call("update_suspension_points", Vector2(-w_ox, w_oy), Vector2(w_ox, w_oy), false)
+	var c_size: Vector2 = _stats.get("chassis_size", Vector2(126.0, 36.0)) as Vector2
+	_driver_visual.call("configure", Vector2(-c_size.x * 0.06, -c_size.y * 0.42), (_stats["primary_color"] as Color).darkened(0.28), accent)
 	_stage.modulate = Color(0.55, 0.58, 0.65, 0.85) if _is_locked else Color.WHITE
 	_layout_stage()
 	queue_redraw()
@@ -72,6 +80,7 @@ func _process(delta: float) -> void:
 	_front_wheel.rotation = _spin_angle
 	var bob_y: float = sin(_bounce_t) * 2.5
 	_body_visual.position.y = bob_y
+	_driver_visual.position.y = bob_y
 	var w_ox: float = float(_stats.get("wheel_offset_x", 42.0))
 	var w_oy: float = float(_stats.get("wheel_offset_y", 24.0))
 	_body_visual.call("update_suspension_points", Vector2(-w_ox, w_oy - bob_y), Vector2(w_ox, w_oy - bob_y), false)

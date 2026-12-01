@@ -3,6 +3,7 @@ extends Node
 ## Top-level coordinator binding GameWorld, UI screens, modals, and GameManager states.
 
 @onready var game_world: Node2D = $GameWorld
+@onready var cockpit_overlay: CanvasLayer = $CockpitOverlay
 @onready var main_menu: Control = $UILayer/MainMenu
 @onready var gameplay_hud: Control = $UILayer/GameplayHUD
 @onready var pause_modal: Control = $UILayer/PauseModal
@@ -59,11 +60,13 @@ func _start_race_flow() -> void:
 	_hide_all_modals()
 	gameplay_hud.call("reset_hud")
 	game_world.call("start_race")
+	cockpit_overlay.call("set_vehicle", game_world.get("vehicle"))
 	GameManager.start_new_run()
 
 
 func _return_to_garage() -> void:
 	_hide_all_modals()
+	cockpit_overlay.call("set_vehicle", null)
 	game_world.call("clear_race")
 	GameManager.return_to_menu()
 
@@ -82,6 +85,11 @@ func _notification(what: int) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).keycode == KEY_C:
+		if GameManager.current_state == GameManager.State.COUNTDOWN or GameManager.current_state == GameManager.State.PLAYING:
+			GameManager.cycle_camera_mode()
+			get_viewport().set_input_as_handled()
+			return
 	var is_back_key: bool = event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).keycode == KEY_BACK
 	if event.is_action_pressed("ui_cancel") or is_back_key:
 		if handle_back_request():
