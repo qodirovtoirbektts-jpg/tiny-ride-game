@@ -5,6 +5,7 @@
 
 # Build artifacts and exports
 build/
+web3d/node_modules/
 *.apk
 *.aab
 *.pck
