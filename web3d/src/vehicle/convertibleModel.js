@@ -37,7 +37,14 @@ export class ConvertibleCarModel {
     // Cockpit anchor relative to chassis
     this.hoodCamAnchor = new THREE.Object3D();
 
+    // Scratch vectors for ground contact AO shadow decal
+    this._aoNormal = new THREE.Vector3(0, 1, 0);
+    this._aoFwd = new THREE.Vector3(0, 0, 1);
+    this._aoRight = new THREE.Vector3(1, 0, 0);
+    this._aoRotMat = new THREE.Matrix4();
+
     this._buildConvertible();
+    this._buildContactShadow();
   }
 
   _trackGeo(g) { this._geos.push(g); return g; }
@@ -925,6 +932,59 @@ export class ConvertibleCarModel {
       state.steerAngle,
       this.chassisGroup.quaternion
     );
+  }
+
+  _buildContactShadow() {
+    const s = this.spec;
+    const shadowTex = this._makeCanvasTex(128, 128, (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      const grad = ctx.createRadialGradient(w * 0.5, h * 0.5, 10, w * 0.5, h * 0.5, w * 0.48);
+      grad.addColorStop(0.0, 'rgba(8, 10, 14, 0.72)');
+      grad.addColorStop(0.55, 'rgba(10, 12, 16, 0.36)');
+      grad.addColorStop(1.0, 'rgba(10, 12, 16, 0.0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+    }, { srgb: true });
+    shadowTex.wrapS = THREE.ClampToEdgeWrapping;
+    shadowTex.wrapT = THREE.ClampToEdgeWrapping;
+
+    const aoGeo = this._trackGeo(new THREE.PlaneGeometry(s.trackWidth * 1.45, s.chassisLength * 1.18));
+    aoGeo.rotateX(-Math.PI * 0.5);
+    this.contactShadowMat = this._trackMat(new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    }));
+    this.contactShadow = new THREE.Mesh(aoGeo, this.contactShadowMat);
+    this.root.add(this.contactShadow);
+  }
+
+  updateContactShadow(groundY, normal, yaw) {
+    if (!this.contactShadow || !this.contactShadowMat) return;
+    const clearance = Math.max(0, this.root.position.y - groundY - (this.spec.wheelRadius + this.spec.restLength * 0.4));
+    const fade = Math.max(0.0, 1.0 - clearance / 3.4);
+    this.contactShadow.visible = fade > 0.02;
+    if (!this.contactShadow.visible) return;
+
+    this.contactShadowMat.opacity = 0.62 * fade;
+    this._aoNormal.copy(normal).normalize();
+    this._aoFwd.set(Math.sin(yaw), 0, Math.cos(yaw));
+    const dot = this._aoFwd.dot(this._aoNormal);
+    this._aoFwd.addScaledVector(this._aoNormal, -dot);
+    if (this._aoFwd.lengthSq() < 1e-4) this._aoFwd.set(0, 0, 1);
+    else this._aoFwd.normalize();
+    this._aoRight.crossVectors(this._aoNormal, this._aoFwd).normalize();
+    this._aoFwd.crossVectors(this._aoRight, this._aoNormal).normalize();
+
+    this._aoRotMat.makeBasis(this._aoRight, this._aoNormal, this._aoFwd);
+    this.contactShadow.quaternion.setFromRotationMatrix(this._aoRotMat);
+    this.contactShadow.position.set(0, (groundY - this.root.position.y) + 0.06, 0);
+    const stretch = 1.0 + clearance * 0.14;
+    this.contactShadow.scale.set(stretch, 1, stretch);
   }
 
   dispose() {

@@ -160,7 +160,10 @@ export class CameraController {
     } else {
       const followRate = this.mode === 2 ? 18.0 : 8.5;
       const lerpAmt = 1 - Math.exp(-followRate * safeDt);
-      this.smoothPos.lerp(this._desiredPos, lerpAmt);
+      const yFollowAmt = 1 - Math.exp(-(this.mode === 2 ? 14.0 : 6.8) * safeDt);
+      this.smoothPos.x = THREE.MathUtils.lerp(this.smoothPos.x, this._desiredPos.x, lerpAmt);
+      this.smoothPos.z = THREE.MathUtils.lerp(this.smoothPos.z, this._desiredPos.z, lerpAmt);
+      this.smoothPos.y = THREE.MathUtils.lerp(this.smoothPos.y, this._desiredPos.y, yFollowAmt);
       this.smoothLook.lerp(this._desiredLook, lerpAmt);
 
       // Keep external cameras safely above terrain surface

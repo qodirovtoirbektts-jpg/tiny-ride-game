@@ -631,7 +631,7 @@ export class VehiclePhysics {
 
     const s = this.spec;
     const halfL = s.chassisLength * 0.5;
-    const carRadius = s.trackWidth * 0.44;
+    const carRadius = Math.max(s.trackWidth * 0.48, s.chassisWidth * 0.5);
     const carMinY = this.pos.y - s.wheelRadius;
     const carMaxY = this.pos.y + 0.95;
 

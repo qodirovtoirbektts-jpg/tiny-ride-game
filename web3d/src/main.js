@@ -333,6 +333,7 @@ class TinyRide3DApp {
     this._clodVfxTimer = 0;
     this._nitroHapticTimer = 0;
     this._skidNormal = new THREE.Vector3(0, 1, 0);
+    this._aoGroundNormal = new THREE.Vector3(0, 1, 0);
     this._tmpExPos = new THREE.Vector3();
 
     this.ui = new HudUi(this.uiRoot, this.shell, this.vignette, {
@@ -463,15 +464,17 @@ class TinyRide3DApp {
     this.scene = new THREE.Scene();
     this.skyColor = new THREE.Color('#8fd3f4');
     this.hemiTargetColor = new THREE.Color('#87ceeb');
+    this._hemiGroundColor = new THREE.Color('#4a6b36');
+    this._sunTargetColor = new THREE.Color('#fff4dc');
     this.scene.background = this.skyColor.clone();
-    this.scene.fog = new THREE.FogExp2('#8fd3f4', 0.0078);
+    this.scene.fog = new THREE.FogExp2('#9ad7f5', 0.0068);
 
     this._envRT = this._buildProceduralEnvMap();
 
     this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.14, 240);
 
     // Rich sunlit outdoor sky/ground bounce + high-res PCFSoftShadowMap key sun light
-    this.hemiLight = new THREE.HemisphereLight('#87ceeb', '#4a6b36', 0.88);
+    this.hemiLight = new THREE.HemisphereLight('#87ceeb', '#4a6b36', 0.92);
     this.scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight('#fff4dc', 2.45);
@@ -485,6 +488,7 @@ class TinyRide3DApp {
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.03;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
     this._shadowFocus = new THREE.Vector3(0, 1, 2);
@@ -620,6 +624,8 @@ class TinyRide3DApp {
     const upgrades = saveManager.data.upgrades[vid] || {};
     this.physics.reset(vid, upgrades, this.terrain);
     this.carModel.syncFromPhysics(this.physics, 0.016);
+    this.terrain.sampleSurfaceNormal(this.physics.pos.x, this.physics.pos.z, this._aoGroundNormal);
+    this.carModel.updateContactShadow(this.terrain.sampleHeight(this.physics.pos.x, this.physics.pos.z), this._aoGroundNormal, this.physics.yaw);
     this._applyBiomeAtmosphere(getBiomeAtDistance(0), 1);
     this.ui.renderMenu(vid);
   }
@@ -644,6 +650,9 @@ class TinyRide3DApp {
     const upgrades = saveManager.data.upgrades[chosenId] || {};
     this.physics.reset(chosenId, upgrades, this.terrain);
     this.carModel.syncFromPhysics(this.physics, 0.016);
+    this.terrain.sampleSurfaceNormal(this.physics.pos.x, this.physics.pos.z, this._aoGroundNormal);
+    this.carModel.updateContactShadow(this.terrain.sampleHeight(this.physics.pos.x, this.physics.pos.z), this._aoGroundNormal, this.physics.yaw);
+    this.terrain.setVehicleContext(this.physics.pos, this.physics.vel, this.totalTime);
     this.camCtrl.snapImmediate(this.physics, this.carModel);
 
     this.ui.renderGameHud(this.camCtrl.mode);
@@ -742,31 +751,45 @@ class TinyRide3DApp {
     this.terrain.currentBiomeId = `${biome.id}_01`;
     this.skyColor.set(biome.fogColor);
     this.hemiTargetColor.set(biome.skyBottom);
+    const groundHex = biome.id === 'desert' ? '#8a5430' : biome.id === 'arctic' ? '#7ea8c2' : '#4c6832';
+    const sunHex = biome.id === 'desert' ? '#ffd9a6' : biome.id === 'arctic' ? '#e8f5ff' : '#fff4dc';
+    this._hemiGroundColor.set(groundHex);
+    this._sunTargetColor.set(sunHex);
     const k = Math.min(1, blendFactor);
     this.scene.background.lerp(this.skyColor, k);
     this.scene.fog.color.lerp(this.skyColor, k);
     this.hemiLight.color.lerp(this.hemiTargetColor, k * 0.5);
+    this.hemiLight.groundColor.lerp(this._hemiGroundColor, k * 0.5);
+    this.sunLight.color.lerp(this._sunTargetColor, k * 0.5);
+    if (this.terrain.updateSkyDome) {
+      this.terrain.updateSkyDome(biome, k);
+    }
   }
 
   _emitSkidMarksAndSparks(dt, stepInput, biome) {
     const p = this.physics;
     const s = p.spec;
-    const hardBrake = Boolean(stepInput.brake && p.forwardSpeed > 8);
-    const sliding = Math.abs(p.latSpeed) > 3.2;
+    const hardBrake = Boolean(stepInput.brake && Math.abs(p.forwardSpeed) > 2.4);
+    const sliding = Math.abs(p.latSpeed) > 2.8;
+    const turning = Math.abs(p.steerAngle) > 0.08 && Math.abs(p.forwardSpeed) > 3.5;
     const gasActive = Boolean(stepInput.gas && p.fuelSeconds > 0 && !p.isDriverDead);
+    const launching = Boolean(gasActive && p.forwardSpeed > 0.8 && p.forwardSpeed < 10.5);
     const nitroOn = !p.isDriverDead && p.nitroTimer > 0;
     const rearGrounded = p.wheelGround[2] || p.wheelGround[3];
     const frontGrounded = p.wheelGround[0] || p.wheelGround[1];
 
-    // 1. High-Contrast Compressed-Soil Skid Marks & Hard-Brake Sparks
-    if ((sliding || hardBrake) && (rearGrounded || (hardBrake && frontGrounded))) {
+    // 1. Directional Soil Tracks (turning/launching) & Dark Skid Marks (braking/sliding)
+    if ((sliding || hardBrake || turning || launching) && (rearGrounded || ((hardBrake || turning) && frontGrounded))) {
       this._skidTimer -= dt;
       if (this._skidTimer <= 0) {
-        this._skidTimer = 0.030;
+        this._skidTimer = (hardBrake || sliding) ? 0.028 : 0.044;
         const halfTW = s.trackWidth * 0.5;
         const halfWB = s.wheelbase * 0.5;
         const lenScale = THREE.MathUtils.clamp(Math.abs(p.forwardSpeed) * 0.055, 0.85, 1.75);
-        const startIdx = hardBrake ? 0 : 2;
+        const startIdx = (hardBrake || turning) ? 0 : 2;
+        const trackTint = (hardBrake || sliding)
+          ? '#3b291a'
+          : (biome.id === 'arctic' ? '#8ea8b8' : biome.id === 'desert' ? '#9e744e' : '#8c7056');
 
         for (let i = startIdx; i < 4; i++) {
           if (!p.wheelGround[i]) continue;
@@ -779,7 +802,7 @@ class TinyRide3DApp {
           this.skids.stamp(
             wx, wy, wz, p.yaw,
             this._skidNormal.x, this._skidNormal.y, this._skidNormal.z,
-            hardBrake ? 1.15 : 1.0, lenScale
+            hardBrake ? 1.18 : (turning ? 0.92 : 1.0), lenScale, trackTint
           );
 
           if (hardBrake && p.forwardSpeed > 15 && Math.random() < 0.45) {
@@ -800,11 +823,15 @@ class TinyRide3DApp {
     }
     this.skids.flush();
 
-    // 2. Flying Dirt Clods, Pebbles & Billboard Dust Plumes from Grounded Rear Tires
-    if (rearGrounded && (gasActive || sliding || hardBrake || Math.abs(p.forwardSpeed) > 7)) {
+    // 2. Speed- & Acceleration-Scaled Flying Dirt Clods, Pebbles & Billboard Dust Plumes
+    const speedMag = Math.abs(p.forwardSpeed);
+    if (rearGrounded && (gasActive || sliding || hardBrake || speedMag > 5.0)) {
       this._clodVfxTimer -= dt;
       if (this._clodVfxTimer <= 0) {
-        this._clodVfxTimer = (gasActive || sliding) ? 0.036 : 0.075;
+        const speedNorm = Math.min(1.0, speedMag / 32.0);
+        this._clodVfxTimer = (gasActive || sliding)
+          ? Math.max(0.024, 0.044 - speedNorm * 0.018)
+          : Math.max(0.045, 0.085 - speedNorm * 0.03);
         const halfTW = s.trackWidth * 0.5;
         const halfWB = s.wheelbase * 0.5;
         const clodHex = biome.id === 'arctic' ? '#d8eef7' : biome.id === 'desert' ? '#9c7148' : '#4a321f';
@@ -818,26 +845,27 @@ class TinyRide3DApp {
           const wz = p.pos.z + p._right.z * xSign * halfTW - p._fwd.z * halfWB;
           const wy = this.terrain.sampleHeight(wx, wz) + 0.08;
 
-          const kickSpeed = Math.max(3.5, Math.abs(p.forwardSpeed) * 0.38);
+          const kickSpeed = Math.max(3.5, speedMag * 0.42);
           this.clodPool.emit(
             wx + (Math.random() - 0.5) * 0.18,
             wy,
             wz + (Math.random() - 0.5) * 0.18,
             -p._fwd.x * kickSpeed + (Math.random() - 0.5) * 2.4,
-            2.4 + Math.random() * 3.2,
+            2.2 + speedNorm * 1.4 + Math.random() * 2.8,
             -p._fwd.z * kickSpeed + (Math.random() - 0.5) * 2.4,
             Math.random() < 0.38 ? pebbleHex : clodHex,
-            0.75 + Math.random() * 0.9,
+            0.72 + speedNorm * 0.35 + Math.random() * 0.75,
             0.55 + Math.random() * 0.3
           );
 
+          const dustAlpha = (gasActive ? 0.36 : 0.24) + speedNorm * 0.18;
           this.smokePool.emit(
             wx, wy + 0.12, wz,
-            -p._fwd.x * 2.5 + (Math.random() - 0.5) * 1.4,
-            0.7 + Math.random() * 1.1,
-            -p._fwd.z * 2.5 + (Math.random() - 0.5) * 1.4,
+            -p._fwd.x * (2.2 + speedNorm * 2.4) + (Math.random() - 0.5) * 1.5,
+            0.7 + Math.random() * 1.2,
+            -p._fwd.z * (2.2 + speedNorm * 2.4) + (Math.random() - 0.5) * 1.5,
             dustRGB[0], dustRGB[1], dustRGB[2],
-            0.35, 1.45, 0.32, 0.62
+            0.35 + speedNorm * 0.18, 1.35 + speedNorm * 0.65, dustAlpha, 0.65
           );
         }
       }
@@ -901,7 +929,10 @@ class TinyRide3DApp {
 
     if (this.state === STATE.MENU) {
       this.carModel.driver.updateDynamics(rawDt, 0, 0, 0, Math.sin(this.totalTime) * 0.15, this.carModel.chassisGroup.quaternion);
+      this.terrain.sampleSurfaceNormal(this.physics.pos.x, this.physics.pos.z, this._aoGroundNormal);
+      this.carModel.updateContactShadow(this.terrain.sampleHeight(this.physics.pos.x, this.physics.pos.z), this._aoGroundNormal, this.physics.yaw);
       this.camCtrl.updateMenuOrbit(this.totalTime, this.physics.pos);
+      this.terrain.setVehicleContext(this.physics.pos, this.physics.vel, this.totalTime);
       this.terrain.animatePickups(this.totalTime);
       this._updateSunLight(rawDt);
       this._renderScene(rawDt);
@@ -924,7 +955,10 @@ class TinyRide3DApp {
       }
       this.physics.step(rawDt, { gas: false, brake: false, steerLeft: false, steerRight: false }, this.terrain, this.dust);
       this.carModel.syncFromPhysics(this.physics, rawDt);
+      this.terrain.sampleSurfaceNormal(this.physics.pos.x, this.physics.pos.z, this._aoGroundNormal);
+      this.carModel.updateContactShadow(this.terrain.sampleHeight(this.physics.pos.x, this.physics.pos.z), this._aoGroundNormal, this.physics.yaw);
       this.camCtrl.update(rawDt, this.physics, this.carModel, this.terrain);
+      this.terrain.setVehicleContext(this.physics.pos, this.physics.vel, this.totalTime);
       this.terrain.animatePickups(this.totalTime);
       this._updateSunLight(rawDt);
       this._renderScene(rawDt);
@@ -986,8 +1020,12 @@ class TinyRide3DApp {
         this.ui.showToast(`🌍 ${biome.name.toUpperCase()}`, '#4fc3f7', 1.5);
       }
       this.terrain.updateAroundZ(this.physics.pos.z);
+      this.terrain.setVehicleContext(this.physics.pos, this.physics.vel, this.totalTime);
       this.terrain.animatePickups(this.totalTime);
+      this.terrain.updateDynamicRocks(simDt, this.physics, this.clodPool, biome);
       this.carModel.syncFromPhysics(this.physics, simDt);
+      this.terrain.sampleSurfaceNormal(this.physics.pos.x, this.physics.pos.z, this._aoGroundNormal);
+      this.carModel.updateContactShadow(this.terrain.sampleHeight(this.physics.pos.x, this.physics.pos.z), this._aoGroundNormal, this.physics.yaw);
       this.camCtrl.update(rawDt, this.physics, this.carModel, this.terrain);
       this._emitSkidMarksAndSparks(simDt, stepInput, biome);
       this.dust.update(simDt);

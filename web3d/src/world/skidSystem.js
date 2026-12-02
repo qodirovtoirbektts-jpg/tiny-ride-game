@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-const SKID_POOL_SIZE = 280;
+const SKID_POOL_SIZE = 420;
 
 /**
  * Pooled InstancedMesh tire skid mark decals with procedural dual-ribbed off-road
@@ -32,7 +32,9 @@ export class SkidMarkSystem {
 
     this.cursor = 0;
     this._dirty = false;
+    this._colorDirty = false;
     this._dummy = new THREE.Object3D();
+    this._tmpColor = new THREE.Color('#ffffff');
     this._normal = new THREE.Vector3(0, 1, 0);
     this._fwd = new THREE.Vector3(0, 0, 1);
     this._right = new THREE.Vector3(1, 0, 0);
@@ -94,14 +96,18 @@ export class SkidMarkSystem {
     this._dummy.position.set(0, -999, 0);
     this._dummy.scale.set(0, 0, 0);
     this._dummy.updateMatrix();
+    this._tmpColor.set('#ffffff');
     for (let i = 0; i < SKID_POOL_SIZE; i++) {
       this.mesh.setMatrixAt(i, this._dummy.matrix);
+      this.mesh.setColorAt(i, this._tmpColor);
     }
     this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
     this._dirty = false;
+    this._colorDirty = false;
   }
 
-  stamp(x, y, z, yaw, normalX, normalY, normalZ, widthScale = 1.0, lenScale = 1.0) {
+  stamp(x, y, z, yaw, normalX, normalY, normalZ, widthScale = 1.0, lenScale = 1.0, tintHex = '#ffffff') {
     this._normal.set(normalX, Math.max(0.2, normalY), normalZ).normalize();
     this._fwd.set(Math.sin(yaw), 0, Math.cos(yaw));
     const dot = this._fwd.dot(this._normal);
@@ -121,14 +127,20 @@ export class SkidMarkSystem {
     this._dummy.updateMatrix();
 
     this.mesh.setMatrixAt(this.cursor, this._dummy.matrix);
+    this.mesh.setColorAt(this.cursor, this._tmpColor.set(tintHex));
     this.cursor = (this.cursor + 1) % SKID_POOL_SIZE;
     this._dirty = true;
+    this._colorDirty = true;
   }
 
   flush() {
     if (this._dirty) {
       this.mesh.instanceMatrix.needsUpdate = true;
       this._dirty = false;
+    }
+    if (this._colorDirty && this.mesh.instanceColor) {
+      this.mesh.instanceColor.needsUpdate = true;
+      this._colorDirty = false;
     }
   }
 

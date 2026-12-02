@@ -4,12 +4,15 @@ import { CHUNK_LENGTH_METERS, FUEL_CAN_INTERVAL_METERS, getBiomeAtDistance } fro
 const ROAD_HALF_WIDTH = 5.4;
 const SHOULDER_HALF_WIDTH = 22.0;
 
-const GRASS_PER_CHUNK = 280;
-const ROCK_PER_CHUNK = 68;
+const GRASS_PER_CHUNK = 320;
+const ROCK_PER_CHUNK = 56;
 const ROAD_BUMPS_PER_CHUNK = 16;
-const SHRUB_PER_CHUNK = 24;
-const PINE_PER_CHUNK = 16;
-const BROAD_PER_CHUNK = 14;
+const BOULDER_PER_CHUNK = 8;
+const LOOSE_PER_CHUNK = 14;
+const LOOSE_ROCK_POOL = 96;
+const SHRUB_PER_CHUNK = 28;
+const PINE_PER_CHUNK = 20;
+const BROAD_PER_CHUNK = 16;
 
 function hash2d(a, b) {
   const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453123;
@@ -56,12 +59,15 @@ export class TerrainSystem {
     this.overheads = [];
     this.obstacles = [];
     this.wheelBumps = [];
+    this.shrubSpots = [];
     this.currentChunkIdx = 0;
     this.currentBiomeId = 'valley_01';
     this.seed = Math.random() * 1000;
     this.nextFuelZ = FUEL_CAN_INTERVAL_METERS;
 
     this.uTime = { value: 0 };
+    this.uCarPos = { value: new THREE.Vector3(0, -999, 0) };
+    this.uCarVel = { value: new THREE.Vector3(0, 0, 0) };
     this._texs = [];
     this._geos = [];
     this._mats = [];
@@ -72,8 +78,13 @@ export class TerrainSystem {
     this._biomeTerrainMats = this._createBiomeTerrainMaterials();
     this._foliagePool = [];
     this._mountainMaterials = [];
+    this.skyDome = this._createSkyDome();
     this.mountainsGroup = this._createHorizonMountains();
     this.cloudsGroup = this._createSkyClouds();
+    this._initLooseRockPool();
+    if (this.scene && this.skyDome) {
+      this.scene.add(this.skyDome.mesh);
+    }
     if (this.scene && this.mountainsGroup) {
       this.scene.add(this.mountainsGroup);
     }
@@ -84,6 +95,10 @@ export class TerrainSystem {
     // Scratch objects for instanced matrix/color assignment
     this._dummy = new THREE.Object3D();
     this._tmpColor = new THREE.Color();
+    this._skyTargetTop = new THREE.Color();
+    this._skyTargetMid = new THREE.Color();
+    this._skyTargetHorizon = new THREE.Color();
+    this._skyTargetSun = new THREE.Color();
   }
 
   _trackTex(t) { this._texs.push(t); return t; }
@@ -113,96 +128,117 @@ export class TerrainSystem {
   }
 
   _createProceduralTextures() {
-    // 1. Dirt & Gravel Road (warm soil, compacted longitudinal tire ruts, pebble speckles)
-    const dirtMap = this._makeCanvasTex(256, 256, (ctx, w, h) => {
-      ctx.fillStyle = '#866142';
+    // 1. High-Res 512px Dirt, Sand & Gravel Road (warm soil, sandy patches, compacted tire ruts, dense grit)
+    const dirtMap = this._makeCanvasTex(512, 512, (ctx, w, h) => {
+      ctx.fillStyle = '#856041';
       ctx.fillRect(0, 0, w, h);
 
-      // Subtle packed tire wheel ruts at lanes u~0.33 and u~0.67
-      for (const laneX of [w * 0.34, w * 0.66]) {
-        const g = ctx.createLinearGradient(laneX - 30, 0, laneX + 30, 0);
-        g.addColorStop(0, 'rgba(72, 49, 31, 0)');
-        g.addColorStop(0.5, 'rgba(68, 45, 28, 0.55)');
-        g.addColorStop(1, 'rgba(72, 49, 31, 0)');
+      // Soft wind-blown sandy patches & mineral tone variation
+      for (let i = 0; i < 42; i++) {
+        const px = hash2d(i, 301) * w;
+        const py = hash2d(i, 302) * h;
+        const pr = 22 + hash2d(i, 303) * 48;
+        const g = ctx.createRadialGradient(px, py, 2, px, py, pr);
+        g.addColorStop(0, i % 2 === 0 ? 'rgba(172, 136, 94, 0.34)' : 'rgba(98, 68, 44, 0.28)');
+        g.addColorStop(1, 'rgba(133, 96, 65, 0)');
         ctx.fillStyle = g;
-        ctx.fillRect(laneX - 30, 0, 60, h);
+        ctx.fillRect(px - pr, py - pr, pr * 2, pr * 2);
       }
 
-      // Longitudinal soil drag streaks & pebbles
-      for (let i = 0; i < 650; i++) {
+      // Compacted dual wheel ruts at lanes u~0.34 and u~0.66
+      for (const laneX of [w * 0.34, w * 0.66]) {
+        const g = ctx.createLinearGradient(laneX - 58, 0, laneX + 58, 0);
+        g.addColorStop(0, 'rgba(66, 44, 28, 0)');
+        g.addColorStop(0.5, 'rgba(62, 41, 25, 0.62)');
+        g.addColorStop(1, 'rgba(66, 44, 28, 0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(laneX - 58, 0, 116, h);
+      }
+
+      // Longitudinal soil drag streaks & fine gravel grit
+      for (let i = 0; i < 1500; i++) {
         const x = hash2d(i, 1) * w;
         const y = hash2d(i, 2) * h;
-        const s = 1 + hash2d(i, 3) * 3.5;
-        ctx.fillStyle = i % 3 === 0 ? 'rgba(176, 140, 102, 0.38)' : 'rgba(65, 44, 28, 0.36)';
-        ctx.fillRect(x, y, s, s * (1 + hash2d(i, 4) * 3.5));
+        const s = 1 + hash2d(i, 3) * 3.8;
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(182, 146, 108, 0.36)' : 'rgba(62, 41, 26, 0.36)';
+        ctx.fillRect(x, y, s, s * (1.2 + hash2d(i, 4) * 3.8));
       }
-      for (let i = 0; i < 240; i++) {
+      for (let i = 0; i < 520; i++) {
         const x = hash2d(i, 7) * w;
         const y = hash2d(i, 8) * h;
-        const r = 1 + hash2d(i, 9) * 2.2;
+        const r = 1 + hash2d(i, 9) * 2.8;
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(205, 185, 160, 0.5)' : 'rgba(58, 45, 35, 0.5)';
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(210, 190, 162, 0.52)' : i % 3 === 1 ? 'rgba(138, 122, 106, 0.48)' : 'rgba(54, 41, 31, 0.52)';
         ctx.fill();
       }
     }, { srgb: true });
 
-    const dirtBump = this._makeCanvasTex(256, 256, (ctx, w, h) => {
-      ctx.fillStyle = '#888888';
+    const dirtBump = this._makeCanvasTex(512, 512, (ctx, w, h) => {
+      ctx.fillStyle = '#848484';
       ctx.fillRect(0, 0, w, h);
       for (const laneX of [w * 0.34, w * 0.66]) {
-        const g = ctx.createLinearGradient(laneX - 28, 0, laneX + 28, 0);
-        g.addColorStop(0, 'rgba(80,80,80,0)');
-        g.addColorStop(0.5, 'rgba(60,60,60,0.65)');
-        g.addColorStop(1, 'rgba(80,80,80,0)');
+        const g = ctx.createLinearGradient(laneX - 52, 0, laneX + 52, 0);
+        g.addColorStop(0, 'rgba(72,72,72,0)');
+        g.addColorStop(0.5, 'rgba(52,52,52,0.72)');
+        g.addColorStop(1, 'rgba(72,72,72,0)');
         ctx.fillStyle = g;
-        ctx.fillRect(laneX - 28, 0, 56, h);
+        ctx.fillRect(laneX - 52, 0, 104, h);
       }
-      for (let i = 0; i < 600; i++) {
-        const v = Math.floor(110 + hash2d(i, 12) * 125);
+      for (let i = 0; i < 1600; i++) {
+        const v = Math.floor(95 + hash2d(i, 12) * 145);
         ctx.fillStyle = `rgb(${v},${v},${v})`;
-        ctx.fillRect(hash2d(i, 10) * w, hash2d(i, 11) * h, 2.5, 2.5);
+        ctx.fillRect(hash2d(i, 10) * w, hash2d(i, 11) * h, 2 + hash2d(i, 13) * 3, 2 + hash2d(i, 17) * 3);
       }
     }, { srgb: false });
 
-    const dirtRough = this._makeCanvasTex(256, 256, (ctx, w, h) => {
-      ctx.fillStyle = '#e0e0e0';
+    const dirtRough = this._makeCanvasTex(512, 512, (ctx, w, h) => {
+      ctx.fillStyle = '#dcdcdc';
       ctx.fillRect(0, 0, w, h);
       for (const laneX of [w * 0.34, w * 0.66]) {
-        const g = ctx.createLinearGradient(laneX - 26, 0, laneX + 26, 0);
-        g.addColorStop(0, 'rgba(160,160,160,0)');
-        g.addColorStop(0.5, 'rgba(155,155,155,0.75)');
-        g.addColorStop(1, 'rgba(160,160,160,0)');
+        const g = ctx.createLinearGradient(laneX - 50, 0, laneX + 50, 0);
+        g.addColorStop(0, 'rgba(155,155,155,0)');
+        g.addColorStop(0.5, 'rgba(148,148,148,0.78)');
+        g.addColorStop(1, 'rgba(155,155,155,0)');
         ctx.fillStyle = g;
-        ctx.fillRect(laneX - 26, 0, 52, h);
+        ctx.fillRect(laneX - 50, 0, 100, h);
       }
-      for (let i = 0; i < 320; i++) {
-        const v = Math.floor(185 + hash2d(i, 16) * 65);
+      for (let i = 0; i < 750; i++) {
+        const v = Math.floor(178 + hash2d(i, 16) * 72);
         ctx.fillStyle = `rgb(${v},${v},${v})`;
-        ctx.fillRect(hash2d(i, 14) * w, hash2d(i, 15) * h, 3, 3);
+        ctx.fillRect(hash2d(i, 14) * w, hash2d(i, 15) * h, 4, 4);
       }
     }, { srgb: false });
 
-    // 2. Lush Layered Valley Grass, Wildflowers & Organic Moss Noise
-    const grassMap = this._makeCanvasTex(256, 256, (ctx, w, h) => {
-      ctx.fillStyle = '#439642';
+    // 2. High-Res 512px Lush Valley Grass, Clover, Soil Patches & Wildflowers
+    const grassMap = this._makeCanvasTex(512, 512, (ctx, w, h) => {
+      ctx.fillStyle = '#419240';
       ctx.fillRect(0, 0, w, h);
-      for (let i = 0; i < 950; i++) {
+      for (let i = 0; i < 24; i++) {
+        const px = hash2d(i, 310) * w;
+        const py = hash2d(i, 311) * h;
+        const pr = 28 + hash2d(i, 312) * 56;
+        const g = ctx.createRadialGradient(px, py, 4, px, py, pr);
+        g.addColorStop(0, i % 2 === 0 ? 'rgba(54, 128, 48, 0.35)' : 'rgba(98, 154, 62, 0.32)');
+        g.addColorStop(1, 'rgba(65, 146, 64, 0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(px - pr, py - pr, pr * 2, pr * 2);
+      }
+      for (let i = 0; i < 2100; i++) {
         const x = hash2d(i, 21) * w;
         const y = hash2d(i, 22) * h;
         const choice = i % 4;
-        ctx.fillStyle = choice === 0 ? 'rgba(88, 178, 72, 0.45)'
-          : choice === 1 ? 'rgba(42, 105, 45, 0.42)'
+        ctx.fillStyle = choice === 0 ? 'rgba(88, 178, 72, 0.44)'
+          : choice === 1 ? 'rgba(38, 98, 40, 0.44)'
           : choice === 2 ? 'rgba(116, 156, 68, 0.32)'
-          : 'rgba(104, 82, 52, 0.22)';
-        ctx.fillRect(x, y, 2 + hash2d(i, 23) * 4, 2 + hash2d(i, 24) * 6);
+          : 'rgba(104, 82, 52, 0.24)';
+        ctx.fillRect(x, y, 2 + hash2d(i, 23) * 4.5, 2 + hash2d(i, 24) * 7);
       }
-      // Subtle wildflower petals scattered in meadow texture
-      for (let i = 0; i < 42; i++) {
+      for (let i = 0; i < 72; i++) {
         const fx = hash2d(i, 91) * w;
         const fy = hash2d(i, 92) * h;
         ctx.beginPath();
-        ctx.arc(fx, fy, 1.5 + hash2d(i, 93) * 1.4, 0, Math.PI * 2);
+        ctx.arc(fx, fy, 1.8 + hash2d(i, 93) * 1.8, 0, Math.PI * 2);
         ctx.fillStyle = i % 3 === 0 ? 'rgba(255, 235, 120, 0.72)' : i % 3 === 1 ? 'rgba(255, 255, 255, 0.65)' : 'rgba(206, 160, 245, 0.55)';
         ctx.fill();
       }
@@ -215,6 +251,51 @@ export class TerrainSystem {
         const v = Math.floor(195 + hash2d(i, 27) * 55);
         ctx.fillStyle = `rgb(${v},${v},${v})`;
         ctx.fillRect(hash2d(i, 25) * w, hash2d(i, 26) * h, 4, 4);
+      }
+    }, { srgb: false });
+
+    // 2b. Granular Rock & Boulder Textures + Tree Bark Relief
+    const rockMap = this._makeCanvasTex(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#c2beb8';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 700; i++) {
+        const v = Math.floor(135 + hash2d(i, 401) * 95);
+        ctx.fillStyle = `rgba(${v},${v - 4},${v - 8},0.48)`;
+        ctx.fillRect(hash2d(i, 402) * w, hash2d(i, 403) * h, 2 + hash2d(i, 404) * 7, 2 + hash2d(i, 405) * 5);
+      }
+      ctx.strokeStyle = 'rgba(55, 52, 48, 0.42)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 18; i++) {
+        const sx = hash2d(i, 410) * w;
+        const sy = hash2d(i, 411) * h;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + (hash2d(i, 412) - 0.5) * 60, sy + (hash2d(i, 413) - 0.5) * 50);
+        ctx.stroke();
+      }
+    }, { srgb: true });
+
+    const rockBump = this._makeCanvasTex(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#808080';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 800; i++) {
+        const v = Math.floor(75 + hash2d(i, 420) * 165);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(hash2d(i, 421) * w, hash2d(i, 422) * h, 3 + hash2d(i, 423) * 6, 3 + hash2d(i, 424) * 5);
+      }
+    }, { srgb: false });
+
+    const barkBump = this._makeCanvasTex(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#7c7c7c';
+      ctx.fillRect(0, 0, w, h);
+      for (let x = 0; x < w; x += 6) {
+        const v = Math.floor(70 + hash2d(x, 450) * 140);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(x, 0, 4, h);
+      }
+      for (let i = 0; i < 120; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(40,40,40,0.45)' : 'rgba(210,210,210,0.35)';
+        ctx.fillRect(hash2d(i, 451) * w, hash2d(i, 452) * h, 3, 18 + hash2d(i, 453) * 28);
       }
     }, { srgb: false });
 
@@ -391,6 +472,7 @@ export class TerrainSystem {
     return {
       dirtMap, dirtBump, dirtRough,
       grassMap, grassRough,
+      rockMap, rockBump, barkBump,
       woodMap, woodBump,
       sodaRedMap, sodaBlueMap,
       steelMap, steelBump, hazardMap,
@@ -402,26 +484,130 @@ export class TerrainSystem {
     const t = this._proceduralTexs;
     const grassBladeMat = this._trackMat(new THREE.MeshStandardMaterial({
       color: '#ffffff',
-      roughness: 0.78,
+      roughness: 0.76,
       side: THREE.DoubleSide,
     }));
     grassBladeMat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.uTime;
+      shader.uniforms.uCarPos = this.uCarPos;
+      shader.uniforms.uCarVel = this.uCarVel;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime;')
+        .replace(
+          '#include <common>',
+          '#include <common>\nuniform float uTime;\nuniform vec3 uCarPos;\nuniform vec3 uCarVel;\nvarying float vRootAO;'
+        )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
+          float bladeH = max(0.0, position.y);
+          vRootAO = mix(0.45, 1.0, smoothstep(0.0, 0.34, bladeH));
           #ifdef USE_INSTANCING
-            float bladeH = max(0.0, position.y);
-            float instPhase = instanceMatrix[3][0] * 0.45 + instanceMatrix[3][2] * 0.35;
-            float sway = sin(uTime * 2.6 + instPhase) * 0.14 + cos(uTime * 1.4 + instPhase * 0.5) * 0.05;
-            transformed.x += sway * bladeH * bladeH;
-            transformed.z += sway * 0.45 * bladeH * bladeH;
+            vec3 worldRoot = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+            float instPhase = worldRoot.x * 0.45 + worldRoot.z * 0.35;
+            float gust = sin(uTime * 2.4 + instPhase) * 0.14 + cos(uTime * 1.3 + instPhase * 0.5) * 0.06;
+            vec3 awayW = worldRoot - uCarPos;
+            float distXZ = length(awayW.xz);
+            float prox = smoothstep(3.9, 0.7, distXZ) * smoothstep(2.5, 0.0, abs(awayW.y));
+            float spd = length(uCarVel.xz);
+            float wakeAmp = clamp(spd * 0.04, 0.12, 1.25);
+            vec2 awayDir = distXZ > 0.01 ? awayW.xz / distXZ : vec2(1.0, 0.0);
+            vec2 wakeDir = spd > 0.8 ? uCarVel.xz / spd : vec2(0.0);
+            vec2 pushXZ = (awayDir * 0.72 + wakeDir * 0.52 * wakeAmp) * prox;
+            vec3 worldDisp = vec3(gust + pushXZ.x, -prox * 0.32, gust * 0.45 + pushXZ.y);
+            vec3 ax0 = normalize(instanceMatrix[0].xyz);
+            vec3 ax1 = normalize(instanceMatrix[1].xyz);
+            vec3 ax2 = normalize(instanceMatrix[2].xyz);
+            vec3 localDisp = vec3(dot(worldDisp, ax0), dot(worldDisp, ax1), dot(worldDisp, ax2));
+            transformed += localDisp * (bladeH * 1.45);
           #endif`
         );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vRootAO;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= vRootAO;');
     };
-    grassBladeMat.customProgramCacheKey = () => 'wind-grass-v1';
+    grassBladeMat.customProgramCacheKey = () => 'wind-grass-v2';
+
+    const shrubMat = this._trackMat(new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      roughness: 0.84,
+    }));
+    shrubMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = this.uTime;
+      shader.uniforms.uCarPos = this.uCarPos;
+      shader.uniforms.uCarVel = this.uCarVel;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nuniform float uTime;\nuniform vec3 uCarPos;\nuniform vec3 uCarVel;\nvarying float vRootAO;'
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          float hNorm = clamp(position.y, 0.0, 1.0);
+          vRootAO = mix(0.52, 1.0, smoothstep(0.0, 0.48, hNorm));
+          #ifdef USE_INSTANCING
+            vec3 worldRoot = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+            float ph = worldRoot.x * 0.32 + worldRoot.z * 0.29;
+            float sway = sin(uTime * 1.9 + ph) * 0.045 + cos(uTime * 1.1 + ph) * 0.025;
+            vec3 awayW = worldRoot - uCarPos;
+            float distXZ = length(awayW.xz);
+            float prox = smoothstep(2.8, 0.6, distXZ) * smoothstep(2.2, 0.0, abs(awayW.y));
+            vec2 awayDir = distXZ > 0.01 ? awayW.xz / distXZ : vec2(1.0, 0.0);
+            vec3 worldDisp = vec3(sway + awayDir.x * prox * 0.48, -prox * 0.24, sway * 0.5 + awayDir.y * prox * 0.48);
+            vec3 ax0 = normalize(instanceMatrix[0].xyz);
+            vec3 ax1 = normalize(instanceMatrix[1].xyz);
+            vec3 ax2 = normalize(instanceMatrix[2].xyz);
+            transformed += vec3(dot(worldDisp, ax0), dot(worldDisp, ax1), dot(worldDisp, ax2)) * hNorm;
+          #endif`
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vRootAO;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= vRootAO;');
+    };
+    shrubMat.customProgramCacheKey = () => 'wind-shrub-v1';
+
+    const treeCanopyMat = this._trackMat(new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      roughness: 0.82,
+    }));
+    treeCanopyMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = this.uTime;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uTime;\nvarying float vCanopyAO;')
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          float crownH = max(0.0, position.y - 1.8);
+          vCanopyAO = mix(0.70, 1.0, smoothstep(1.8, 5.2, position.y));
+          #ifdef USE_INSTANCING
+            float tPhase = instanceMatrix[3][0] * 0.18 + instanceMatrix[3][2] * 0.14;
+            float w1 = sin(uTime * 1.45 + tPhase) * 0.065 + cos(uTime * 0.85 + tPhase * 1.3) * 0.035;
+            transformed.x += w1 * crownH;
+            transformed.z += w1 * 0.55 * crownH;
+          #endif`
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vCanopyAO;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= vCanopyAO;');
+    };
+    treeCanopyMat.customProgramCacheKey = () => 'wind-canopy-v1';
+
+    const treeTrunkMat = this._trackMat(new THREE.MeshStandardMaterial({
+      map: t.woodMap,
+      bumpMap: t.barkBump,
+      bumpScale: 0.045,
+      color: '#6b4a3e',
+      roughness: 0.92,
+    }));
+    treeTrunkMat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying float vTrunkAO;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTrunkAO = mix(0.55, 1.0, smoothstep(0.0, 0.9, position.y));');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vTrunkAO;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= vTrunkAO;');
+    };
+    treeTrunkMat.customProgramCacheKey = () => 'trunk-ao-v1';
 
     return {
       coin: this._trackMat(new THREE.MeshStandardMaterial({ color: '#ffca28', metalness: 0.84, roughness: 0.18, emissive: '#ff9100', emissiveIntensity: 0.45 })),
@@ -442,10 +628,25 @@ export class TerrainSystem {
       hazard: this._trackMat(new THREE.MeshStandardMaterial({ map: t.hazardMap, roughness: 0.5 })),
       concrete: this._trackMat(new THREE.MeshStandardMaterial({ color: '#546e7a', roughness: 0.9 })),
       grassBlade: grassBladeMat,
-      rock: this._trackMat(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88, metalness: 0.06 })),
-      treeCanopy: this._trackMat(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 })),
-      treeTrunk: this._trackMat(new THREE.MeshStandardMaterial({ map: t.woodMap, color: '#6d4c41', roughness: 0.88 })),
-      shrub: this._trackMat(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.84 })),
+      rock: this._trackMat(new THREE.MeshStandardMaterial({
+        map: t.rockMap,
+        bumpMap: t.rockBump,
+        bumpScale: 0.04,
+        color: '#ffffff',
+        roughness: 0.90,
+        metalness: 0.05,
+      })),
+      boulder: this._trackMat(new THREE.MeshStandardMaterial({
+        map: t.rockMap,
+        bumpMap: t.rockBump,
+        bumpScale: 0.055,
+        color: '#ffffff',
+        roughness: 0.92,
+        metalness: 0.04,
+      })),
+      treeCanopy: treeCanopyMat,
+      treeTrunk: treeTrunkMat,
+      shrub: shrubMat,
       cloud: this._trackMat(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.96, metalness: 0.0, emissive: '#e8f4ff', emissiveIntensity: 0.12 })),
       toxaSign: this._trackMat(new THREE.MeshStandardMaterial({
         map: t.toxaSignMap,
@@ -571,6 +772,27 @@ export class TerrainSystem {
     const cloudCluster = this._trackGeo(mergeStaticGeos([cl1, cl2, cl3, cl4]));
     cl1.dispose(); cl2.dispose(); cl3.dispose(); cl4.dispose();
 
+    const makeRockGeo = (radius, detail, seedOff, sx, sy, sz) => {
+      const g = new THREE.IcosahedronGeometry(radius, detail);
+      const pos = g.attributes.position;
+      for (let vi = 0; vi < pos.count; vi++) {
+        const px = pos.getX(vi);
+        const py = pos.getY(vi);
+        const pz = pos.getZ(vi);
+        const qx = Math.round(px * 1000);
+        const qy = Math.round(py * 1000);
+        const qz = Math.round(pz * 1000);
+        const n = hash2d(qx * 0.17 + qy * 0.31 + seedOff, qz * 0.23 - qy * 0.19);
+        const disp = 0.78 + n * 0.46;
+        pos.setXYZ(vi, px * disp * sx, py * disp * sy, pz * disp * sz);
+      }
+      g.computeVertexNormals();
+      return this._trackGeo(g);
+    };
+    const rock = makeRockGeo(0.32, 1, 7.1, 1.08, 0.84, 1.04);
+    const boulder = makeRockGeo(0.55, 1, 19.3, 1.18, 0.92, 1.10);
+    const looseStone = makeRockGeo(0.16, 0, 31.7, 1.15, 0.72, 1.05);
+
     return {
       coin: this._trackGeo(new THREE.CylinderGeometry(0.45, 0.45, 0.12, 16)),
       fuel: this._trackGeo(new THREE.BoxGeometry(0.68, 0.84, 0.46)),
@@ -586,7 +808,9 @@ export class TerrainSystem {
       pencilEraser: this._trackGeo(new THREE.CylinderGeometry(0.44, 0.44, 0.32, 12)),
       blade: this._trackGeo(new THREE.ConeGeometry(0.42, 3.6, 5)),
       crystal: this._trackGeo(new THREE.ConeGeometry(1.2, 4.8, 6)),
-      rock: this._trackGeo(new THREE.DodecahedronGeometry(0.32, 0)),
+      rock,
+      boulder,
+      looseStone,
       grassTuft,
       shrubBush,
       cloudCluster,
@@ -602,6 +826,114 @@ export class TerrainSystem {
       trussFooting: this._trackGeo(new THREE.BoxGeometry(0.82, 0.65, 0.82)),
       hazardBar: this._trackGeo(new THREE.BoxGeometry(ROAD_HALF_WIDTH * 2.15, 0.14, 1.28)),
     };
+  }
+
+  _createSkyDome() {
+    const geo = this._trackGeo(new THREE.SphereGeometry(210, 24, 14));
+    const mat = this._trackMat(new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: {
+        uTop: { value: new THREE.Color('#1d6fd8') },
+        uMid: { value: new THREE.Color('#8ad0f8') },
+        uHorizon: { value: new THREE.Color('#dfeffa') },
+        uSunCol: { value: new THREE.Color('#fff5cf') },
+        uSunDir: { value: new THREE.Vector3(0.48, 0.68, 0.55).normalize() },
+      },
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uTop;
+        uniform vec3 uMid;
+        uniform vec3 uHorizon;
+        uniform vec3 uSunCol;
+        uniform vec3 uSunDir;
+        varying vec3 vDir;
+        void main() {
+          float h = clamp(vDir.y, -0.1, 1.0);
+          vec3 col = mix(uHorizon, uMid, smoothstep(-0.02, 0.26, h));
+          col = mix(col, uTop, smoothstep(0.22, 0.86, h));
+          float sunDot = max(0.0, dot(normalize(vDir), uSunDir));
+          float sunHalo = pow(sunDot, 10.0) * 0.26 + pow(sunDot, 160.0) * 0.85;
+          col += uSunCol * sunHalo;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    }));
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    return { mesh, mat };
+  }
+
+  updateSkyDome(biome, blendFactor) {
+    if (!this.skyDome) return;
+    const u = this.skyDome.mat.uniforms;
+    const k = Math.min(1, blendFactor);
+    if (biome.id === 'desert') {
+      this._skyTargetTop.set('#d46a22');
+      this._skyTargetMid.set('#f5a962');
+      this._skyTargetHorizon.set('#ffd9a8');
+      this._skyTargetSun.set('#ffe4a0');
+    } else if (biome.id === 'arctic') {
+      this._skyTargetTop.set('#1a3378');
+      this._skyTargetMid.set('#62a8db');
+      this._skyTargetHorizon.set('#c4e8fc');
+      this._skyTargetSun.set('#e8f6ff');
+    } else {
+      this._skyTargetTop.set('#1d6fd8');
+      this._skyTargetMid.set('#8ad0f8');
+      this._skyTargetHorizon.set('#e3f2fa');
+      this._skyTargetSun.set('#fff5cf');
+    }
+    u.uTop.value.lerp(this._skyTargetTop, k);
+    u.uMid.value.lerp(this._skyTargetMid, k);
+    u.uHorizon.value.lerp(this._skyTargetHorizon, k);
+    u.uSunCol.value.lerp(this._skyTargetSun, k);
+  }
+
+  _initLooseRockPool() {
+    this.looseMesh = new THREE.InstancedMesh(
+      this._sharedGeos.looseStone,
+      this._sharedMats.rock,
+      LOOSE_ROCK_POOL
+    );
+    this.looseMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.looseMesh.castShadow = true;
+    this.looseMesh.receiveShadow = true;
+    this.looseMesh.frustumCulled = false;
+    if (this.scene) this.scene.add(this.looseMesh);
+
+    this.looseRocks = [];
+    this._looseCursor = 0;
+    const d = new THREE.Object3D();
+    const col = new THREE.Color('#807a72');
+    d.position.set(0, -999, 0);
+    d.scale.set(0, 0, 0);
+    d.updateMatrix();
+    for (let i = 0; i < LOOSE_ROCK_POOL; i++) {
+      this.looseRocks.push({
+        active: false,
+        chunkIdx: -999,
+        x: 0, y: -999, z: 0,
+        vx: 0, vy: 0, vz: 0,
+        rx: 0, ry: 0, rz: 0,
+        vrx: 0, vry: 0,
+        sx: 1, sy: 1, sz: 1,
+        radius: 0.2,
+        settled: true,
+        hitCooldown: 0,
+      });
+      this.looseMesh.setMatrixAt(i, d.matrix);
+      this.looseMesh.setColorAt(i, col);
+    }
+    this.looseMesh.instanceMatrix.needsUpdate = true;
+    if (this.looseMesh.instanceColor) this.looseMesh.instanceColor.needsUpdate = true;
   }
 
   _createHorizonMountains() {
@@ -712,6 +1044,11 @@ export class TerrainSystem {
     rocks.receiveShadow = true;
     rocks.frustumCulled = false;
 
+    const boulders = new THREE.InstancedMesh(g.boulder, m.boulder, BOULDER_PER_CHUNK);
+    boulders.castShadow = true;
+    boulders.receiveShadow = true;
+    boulders.frustumCulled = false;
+
     const shrubs = new THREE.InstancedMesh(g.shrubBush, m.shrub, SHRUB_PER_CHUNK);
     shrubs.castShadow = true;
     shrubs.receiveShadow = true;
@@ -735,8 +1072,8 @@ export class TerrainSystem {
     broadTrunks.castShadow = true;
     broadTrunks.frustumCulled = false;
 
-    group.add(grass, rocks, shrubs, pineCanopies, pineTrunks, broadCanopies, broadTrunks);
-    return { group, grass, rocks, shrubs, pineCanopies, pineTrunks, broadCanopies, broadTrunks };
+    group.add(grass, rocks, boulders, shrubs, pineCanopies, pineTrunks, broadCanopies, broadTrunks);
+    return { group, grass, rocks, boulders, shrubs, pineCanopies, pineTrunks, broadCanopies, broadTrunks };
   }
 
   _releaseFoliageBundle(bundle) {
@@ -750,33 +1087,41 @@ export class TerrainSystem {
     const d = this._dummy;
     const c = this._tmpColor;
 
-    // 1. Dense animated grass clusters along both road shoulders
+    // 1. Dense animated grass clusters & wildflower tints along shoulders & outer slopes
     for (let i = 0; i < GRASS_PER_CHUNK; i++) {
       const r1 = hash2d(chunkIdx * 97 + i, 1.3);
       const r2 = hash2d(chunkIdx * 97 + i, 2.7);
       const r3 = hash2d(chunkIdx * 97 + i, 3.9);
       const z = startZ + r1 * (endZ - startZ);
       const side = i % 2 === 0 ? -1 : 1;
-      const lat = side * (ROAD_HALF_WIDTH + 0.18 + Math.pow(r2, 0.8) * 3.8);
+      const lat = side * (ROAD_HALF_WIDTH + 0.12 + Math.pow(r2, 0.85) * 5.2);
       const x = this.sampleRoadCenterX(z) + lat;
       const y = this.sampleHeight(x, z);
 
       d.position.set(x, y - 0.04, z);
-      d.rotation.set((r3 - 0.5) * 0.16, r2 * Math.PI * 2, (r1 - 0.5) * 0.16);
-      const s = 0.65 + r3 * 0.95;
-      d.scale.set(s, s * (biome.id === 'desert' ? 0.72 : 1.05), s);
+      d.rotation.set((r3 - 0.5) * 0.22, r2 * Math.PI * 2, (r1 - 0.5) * 0.22);
+      const sx = 0.65 + r3 * 0.85;
+      const sy = (0.60 + r2 * 0.90) * (biome.id === 'desert' ? 0.68 : 1.06);
+      const sz = 0.65 + hash2d(chunkIdx * 97 + i, 4.4) * 0.85;
+      d.scale.set(sx, sy, sz);
       d.updateMatrix();
       bundle.grass.setMatrixAt(i, d.matrix);
 
-      if (biome.id === 'valley') c.setHSL(0.28 + r3 * 0.06, 0.58, 0.34 + r2 * 0.16);
-      else if (biome.id === 'desert') c.setHSL(0.11 + r3 * 0.04, 0.45, 0.44 + r2 * 0.12);
-      else c.setHSL(0.54, 0.32, 0.72 + r2 * 0.16);
+      if (biome.id === 'valley') {
+        if (i % 11 === 0) c.setHSL(0.14, 0.72, 0.56); // golden wildflower accent
+        else if (i % 17 === 0) c.setHSL(0.75, 0.45, 0.66); // lavender bloom
+        else c.setHSL(0.26 + r3 * 0.08, 0.54 + r1 * 0.14, 0.30 + r2 * 0.18);
+      } else if (biome.id === 'desert') {
+        c.setHSL(0.11 + r3 * 0.04, 0.45, 0.42 + r2 * 0.14);
+      } else {
+        c.setHSL(0.54, 0.32, 0.72 + r2 * 0.16);
+      }
       bundle.grass.setColorAt(i, c);
     }
     bundle.grass.instanceMatrix.needsUpdate = true;
     if (bundle.grass.instanceColor) bundle.grass.instanceColor.needsUpdate = true;
 
-    // 2. Physical cobble stones across road lanes (individual wheel suspension!) + roadside pebbles
+    // 2. Embedded cobble stones across road lanes (individual wheel suspension) + gravel pebbles
     for (let i = 0; i < ROCK_PER_CHUNK; i++) {
       const r1 = hash2d(chunkIdx * 53 + i, 4.1);
       const r2 = hash2d(chunkIdx * 53 + i, 5.5);
@@ -786,15 +1131,15 @@ export class TerrainSystem {
       const onTrack = i < ROAD_BUMPS_PER_CHUNK && z >= 24;
       const lat = onTrack
         ? (r2 * 2 - 1) * (ROAD_HALF_WIDTH - 0.85)
-        : side * (ROAD_HALF_WIDTH - 0.25 + r2 * 3.4);
+        : side * (ROAD_HALF_WIDTH - 0.15 + r2 * 4.2);
       const x = this.sampleRoadCenterX(z) + lat;
       const y = this.sampleHeight(x, z);
 
-      const sx = onTrack ? 1.35 + r1 * 0.85 : 0.7 + r1 * 1.1;
-      const sy = onTrack ? 0.56 + r2 * 0.36 : 0.5 + r2 * 0.75;
-      const sz = onTrack ? 1.35 + r3 * 0.85 : 0.7 + r3 * 1.1;
+      const sx = onTrack ? 1.35 + r1 * 0.85 : 0.65 + r1 * 1.15;
+      const sy = onTrack ? 0.56 + r2 * 0.34 : 0.48 + r2 * 0.78;
+      const sz = onTrack ? 1.35 + r3 * 0.85 : 0.65 + r3 * 1.15;
 
-      d.position.set(x, y + (onTrack ? 0.02 : 0.04), z);
+      d.position.set(x, y + (onTrack ? 0.01 : 0.03), z);
       d.rotation.set(onTrack ? (r1 - 0.5) * 0.22 : r1 * Math.PI, r2 * Math.PI, onTrack ? (r3 - 0.5) * 0.22 : r3 * Math.PI);
       d.scale.set(sx, sy, sz);
       d.updateMatrix();
@@ -813,31 +1158,81 @@ export class TerrainSystem {
 
       if (biome.id === 'desert') c.setHex(0xb88655).offsetHSL(0, 0, (r3 - 0.5) * 0.08);
       else if (biome.id === 'arctic') c.setHex(0xb0bec5).offsetHSL(0, 0, (r3 - 0.5) * 0.1);
-      else c.setHex(onTrack ? 0x7a746c : 0x788085).offsetHSL(0, 0, (r3 - 0.5) * 0.1);
+      else c.setHex(onTrack ? 0x7c756c : 0x7a7f84).offsetHSL(0, 0, (r3 - 0.5) * 0.12);
       bundle.rocks.setColorAt(i, c);
     }
     bundle.rocks.instanceMatrix.needsUpdate = true;
     if (bundle.rocks.instanceColor) bundle.rocks.instanceColor.needsUpdate = true;
 
-    // 2b. Dense roadside leafy bushes & shrubs
+    // 2a. Large Solid Roadside Boulders with real 3D physical collision!
+    for (let i = 0; i < BOULDER_PER_CHUNK; i++) {
+      const r1 = hash2d(chunkIdx * 61 + i, 21.3);
+      const r2 = hash2d(chunkIdx * 61 + i, 22.7);
+      const r3 = hash2d(chunkIdx * 61 + i, 23.9);
+      const z = startZ + 10 + r1 * (endZ - startZ - 14);
+      const side = i % 2 === 0 ? -1 : 1;
+      const lat = side * (ROAD_HALF_WIDTH + 0.65 + r2 * 4.4);
+      const x = this.sampleRoadCenterX(z) + lat;
+      const y = this.sampleHeight(x, z);
+
+      const sc = z < 26 ? 0.001 : (1.15 + r3 * 1.15);
+      const sx = sc * (0.9 + r1 * 0.35);
+      const sy = sc * (0.78 + r2 * 0.38);
+      const sz = sc * (0.9 + r3 * 0.35);
+
+      d.position.set(x, y + sy * 0.24, z);
+      d.rotation.set((r1 - 0.5) * 0.35, r2 * Math.PI * 2, (r3 - 0.5) * 0.35);
+      d.scale.set(sx, sy, sz);
+      d.updateMatrix();
+      bundle.boulders.setMatrixAt(i, d.matrix);
+
+      if (z >= 26) {
+        const obsRadius = Math.max(sx, sz) * 0.52;
+        this.obstacles.push({
+          chunkIdx,
+          kind: 'cylinder',
+          x,
+          z,
+          radius: obsRadius,
+          halfW: obsRadius,
+          halfD: obsRadius,
+          minY: y - 0.5,
+          maxY: y + sy * 0.9,
+          tag: 'BOULDER',
+        });
+      }
+
+      if (biome.id === 'desert') c.setHex(0xa86b45).offsetHSL(0, 0, (r1 - 0.5) * 0.1);
+      else if (biome.id === 'arctic') c.setHex(0x88a4b8).offsetHSL(0, 0, (r1 - 0.5) * 0.1);
+      else c.setHex(0x6c6e72).offsetHSL(0, 0, (r1 - 0.5) * 0.12);
+      bundle.boulders.setColorAt(i, c);
+    }
+    bundle.boulders.instanceMatrix.needsUpdate = true;
+    if (bundle.boulders.instanceColor) bundle.boulders.instanceColor.needsUpdate = true;
+
+    // 2b. Dense roadside leafy bushes & shrubs (reactive + rustle particles when brushed)
     for (let i = 0; i < SHRUB_PER_CHUNK; i++) {
       const r1 = hash2d(chunkIdx * 71 + i, 13.1);
       const r2 = hash2d(chunkIdx * 71 + i, 14.5);
       const r3 = hash2d(chunkIdx * 71 + i, 15.8);
       const z = startZ + r1 * (endZ - startZ);
       const side = i % 2 === 0 ? -1 : 1;
-      const lat = side * (ROAD_HALF_WIDTH + 1.45 + r2 * 6.8);
+      const lat = side * (ROAD_HALF_WIDTH + 1.15 + r2 * 7.2);
       const x = this.sampleRoadCenterX(z) + lat;
       const y = this.sampleHeight(x, z);
-      const sc = biome.id === 'desert' ? (0.45 + r3 * 0.45) : (0.78 + r3 * 0.65);
+      const sc = biome.id === 'desert' ? (0.45 + r3 * 0.45) : (0.74 + r3 * 0.72);
 
       d.position.set(x, y - 0.08, z);
-      d.rotation.set(0, r2 * Math.PI * 2, 0);
-      d.scale.set(sc, sc * 0.92, sc);
+      d.rotation.set((r1 - 0.5) * 0.12, r2 * Math.PI * 2, (r3 - 0.5) * 0.12);
+      d.scale.set(sc * (0.9 + r1 * 0.25), sc * (0.82 + r2 * 0.25), sc * (0.9 + r3 * 0.25));
       d.updateMatrix();
       bundle.shrubs.setMatrixAt(i, d.matrix);
 
-      if (biome.id === 'valley') c.setHSL(0.27 + r3 * 0.07, 0.56, 0.28 + r2 * 0.14);
+      if (lat < ROAD_HALF_WIDTH + 4.5 && lat > -(ROAD_HALF_WIDTH + 4.5)) {
+        this.shrubSpots.push({ chunkIdx, x, y, z, radius: sc * 0.75, rustleCooldown: 0 });
+      }
+
+      if (biome.id === 'valley') c.setHSL(0.26 + r3 * 0.08, 0.54, 0.27 + r2 * 0.15);
       else if (biome.id === 'desert') c.setHSL(0.16 + r3 * 0.04, 0.36, 0.36 + r2 * 0.1);
       else c.setHSL(0.52, 0.30, 0.64 + r2 * 0.14);
       bundle.shrubs.setColorAt(i, c);
@@ -845,53 +1240,55 @@ export class TerrainSystem {
     bundle.shrubs.instanceMatrix.needsUpdate = true;
     if (bundle.shrubs.instanceColor) bundle.shrubs.instanceColor.needsUpdate = true;
 
-    // 3. Stylized Pine Trees along mid-ground slopes (outside ±13.5m berm)
+    // 3. Stylized Pine Trees along mid-ground & deeper background hillsides
     for (let i = 0; i < PINE_PER_CHUNK; i++) {
       const r1 = hash2d(chunkIdx * 37 + i, 7.2);
       const r2 = hash2d(chunkIdx * 37 + i, 8.6);
       const r3 = hash2d(chunkIdx * 37 + i, 9.4);
       const z = startZ + r1 * (endZ - startZ);
       const side = i % 2 === 0 ? -1 : 1;
-      const lat = side * (14.4 + r2 * 7.2);
+      const farTier = i >= PINE_PER_CHUNK - 6;
+      const lat = side * (farTier ? (20.5 + r2 * 9.5) : (14.2 + r2 * 6.8));
       const x = this.sampleRoadCenterX(z) + lat;
       const y = this.sampleHeight(x, z);
-      const sc = biome.id === 'desert' ? 0.001 : (0.85 + r3 * 0.65);
+      const sc = biome.id === 'desert' ? 0.001 : (0.82 + r3 * 0.72) * (farTier ? 1.18 : 1.0);
 
       d.position.set(x, y - 0.25, z);
-      d.rotation.set(0, r2 * Math.PI * 2, 0);
-      d.scale.set(sc, sc, sc);
+      d.rotation.set((r1 - 0.5) * 0.08, r2 * Math.PI * 2, (r3 - 0.5) * 0.08);
+      d.scale.set(sc * (0.9 + r1 * 0.22), sc * (0.88 + r2 * 0.28), sc * (0.9 + r3 * 0.22));
       d.updateMatrix();
       bundle.pineCanopies.setMatrixAt(i, d.matrix);
       bundle.pineTrunks.setMatrixAt(i, d.matrix);
 
       if (biome.id === 'arctic') c.setHSL(0.49, 0.35, 0.44 + r3 * 0.18);
-      else c.setHSL(0.35 + r3 * 0.04, 0.55, 0.24 + r2 * 0.1);
+      else c.setHSL(0.34 + r3 * 0.05, 0.54, 0.22 + r2 * 0.12);
       bundle.pineCanopies.setColorAt(i, c);
     }
     bundle.pineCanopies.instanceMatrix.needsUpdate = true;
     bundle.pineTrunks.instanceMatrix.needsUpdate = true;
     if (bundle.pineCanopies.instanceColor) bundle.pineCanopies.instanceColor.needsUpdate = true;
 
-    // 4. Rounded Broadleaf Trees flanking hills
+    // 4. Rounded Broadleaf Trees flanking hills (non-uniform organic crown shapes)
     for (let i = 0; i < BROAD_PER_CHUNK; i++) {
       const r1 = hash2d(chunkIdx * 41 + i, 10.1);
       const r2 = hash2d(chunkIdx * 41 + i, 11.7);
       const r3 = hash2d(chunkIdx * 41 + i, 12.3);
       const z = startZ + r1 * (endZ - startZ);
       const side = i % 2 === 1 ? -1 : 1;
-      const lat = side * (14.8 + r2 * 6.8);
+      const farTier = i >= BROAD_PER_CHUNK - 4;
+      const lat = side * (farTier ? (20.8 + r2 * 8.5) : (14.6 + r2 * 6.5));
       const x = this.sampleRoadCenterX(z) + lat;
       const y = this.sampleHeight(x, z);
-      const sc = biome.id === 'desert' ? (0.45 + r3 * 0.35) : (0.78 + r3 * 0.52);
+      const sc = biome.id === 'desert' ? (0.45 + r3 * 0.35) : (0.76 + r3 * 0.58);
 
       d.position.set(x, y - 0.25, z);
-      d.rotation.set(0, r1 * Math.PI * 2, 0);
-      d.scale.set(sc, sc, sc);
+      d.rotation.set((r3 - 0.5) * 0.08, r1 * Math.PI * 2, (r2 - 0.5) * 0.08);
+      d.scale.set(sc * (0.88 + r1 * 0.28), sc * (0.86 + r3 * 0.28), sc * (0.88 + r2 * 0.28));
       d.updateMatrix();
       bundle.broadCanopies.setMatrixAt(i, d.matrix);
       bundle.broadTrunks.setMatrixAt(i, d.matrix);
 
-      if (biome.id === 'valley') c.setHSL(0.25 + r3 * 0.06, 0.60, 0.32 + r2 * 0.12);
+      if (biome.id === 'valley') c.setHSL(0.24 + r3 * 0.07, 0.58, 0.30 + r2 * 0.14);
       else if (biome.id === 'desert') c.setHSL(0.14, 0.42, 0.42);
       else c.setHSL(0.53, 0.32, 0.72);
       bundle.broadCanopies.setColorAt(i, c);
@@ -899,6 +1296,56 @@ export class TerrainSystem {
     bundle.broadCanopies.instanceMatrix.needsUpdate = true;
     bundle.broadTrunks.instanceMatrix.needsUpdate = true;
     if (bundle.broadCanopies.instanceColor) bundle.broadCanopies.instanceColor.needsUpdate = true;
+  }
+
+  _spawnLooseRocksForChunk(startZ, chunkIdx, biome) {
+    if (!this.looseMesh) return;
+    const endZ = startZ + CHUNK_LENGTH_METERS;
+    const d = this._dummy;
+    const c = this._tmpColor;
+
+    for (let i = 0; i < LOOSE_PER_CHUNK; i++) {
+      const r1 = hash2d(chunkIdx * 83 + i, 31.1);
+      const r2 = hash2d(chunkIdx * 83 + i, 32.5);
+      const r3 = hash2d(chunkIdx * 83 + i, 33.9);
+      const z = startZ + 4 + r1 * (endZ - startZ - 6);
+      if (z < 14) continue;
+      const lat = (r2 * 2 - 1) * (ROAD_HALF_WIDTH + 1.4);
+      const x = this.sampleRoadCenterX(z) + lat;
+      const y = this.sampleHeight(x, z);
+
+      const idx = this._looseCursor;
+      this._looseCursor = (this._looseCursor + 1) % LOOSE_ROCK_POOL;
+      const s = this.looseRocks[idx];
+
+      s.active = true;
+      s.chunkIdx = chunkIdx;
+      s.sx = 0.85 + r1 * 0.85;
+      s.sy = 0.65 + r2 * 0.55;
+      s.sz = 0.85 + r3 * 0.85;
+      s.radius = Math.max(s.sx, s.sz) * 0.16;
+      s.x = x;
+      s.y = y + s.sy * 0.10;
+      s.z = z;
+      s.vx = 0; s.vy = 0; s.vz = 0;
+      s.rx = r1 * Math.PI; s.ry = r2 * Math.PI * 2; s.rz = r3 * Math.PI;
+      s.vrx = 0; s.vry = 0;
+      s.settled = true;
+      s.hitCooldown = 0;
+
+      d.position.set(s.x, s.y, s.z);
+      d.rotation.set(s.rx, s.ry, s.rz);
+      d.scale.set(s.sx, s.sy, s.sz);
+      d.updateMatrix();
+      this.looseMesh.setMatrixAt(idx, d.matrix);
+
+      if (biome.id === 'desert') c.setHex(0xc49565).offsetHSL(0, 0, (r3 - 0.5) * 0.1);
+      else if (biome.id === 'arctic') c.setHex(0xb8cad4).offsetHSL(0, 0, (r3 - 0.5) * 0.1);
+      else c.setHex(0x888178).offsetHSL(0, 0, (r3 - 0.5) * 0.14);
+      this.looseMesh.setColorAt(idx, c);
+    }
+    this.looseMesh.instanceMatrix.needsUpdate = true;
+    if (this.looseMesh.instanceColor) this.looseMesh.instanceColor.needsUpdate = true;
   }
 
   reset(seedVal = Math.random() * 1000) {
@@ -916,6 +1363,9 @@ export class TerrainSystem {
         cloud.position.set(cloud.userData.baseX, cloud.userData.baseY, cloud.userData.baseZ);
       }
     }
+    if (this.skyDome) {
+      this.skyDome.mesh.position.set(0, 0, 0);
+    }
   }
 
   clear() {
@@ -925,12 +1375,57 @@ export class TerrainSystem {
     this.overheads = [];
     this.obstacles = [];
     this.wheelBumps = [];
+    this.shrubSpots = [];
+    if (this.looseMesh && this.looseRocks) {
+      this._looseCursor = 0;
+      this._dummy.position.set(0, -999, 0);
+      this._dummy.scale.set(0, 0, 0);
+      this._dummy.updateMatrix();
+      for (let i = 0; i < this.looseRocks.length; i++) {
+        this.looseRocks[i].active = false;
+        this.looseMesh.setMatrixAt(i, this._dummy.matrix);
+      }
+      this.looseMesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   sampleRoadCenterX(z) {
     if (z <= 18) return 0;
     const blend = Math.min(1, (z - 18) / 28);
     return (Math.sin((z + this.seed) * 0.014) * 7.5 + Math.cos((z + this.seed * 0.5) * 0.0055) * 5.2) * blend;
+  }
+
+  sampleRoadDip(x, z, latPre = null) {
+    if (z <= 24) return 0;
+    const lat = latPre !== null ? latPre : (x - this.sampleRoadCenterX(z));
+    const absLat = Math.abs(lat);
+    if (absLat > ROAD_HALF_WIDTH + 0.6) return 0;
+
+    const blend = Math.min(1, (z - 24) / 36);
+    const roadEdge = Math.max(0, 1 - Math.max(0, absLat - (ROAD_HALF_WIDTH - 1.2)) / 1.8);
+
+    // Subtle compacted tire-rut channels at +/- 1.45 m
+    const rutL = Math.exp(-Math.pow((lat - 1.45) / 0.85, 2));
+    const rutR = Math.exp(-Math.pow((lat + 1.45) / 0.85, 2));
+    let dip = (rutL + rutR) * 0.068 * roadEdge;
+
+    // Periodic smooth soil potholes across left/right lanes
+    const cell = Math.floor(z / 16);
+    const cellZ = cell * 16 + 4 + hash2d(cell, 71.3) * 8;
+    const dz = z - cellZ;
+    const r = 1.45 + hash2d(cell, 72.9) * 0.65;
+    if (Math.abs(dz) < r) {
+      const cellLat = (hash2d(cell, 74.1) * 2 - 1) * (ROAD_HALF_WIDTH - 1.35);
+      const dx = lat - cellLat;
+      const dSq = dx * dx + dz * dz;
+      const rSq = r * r;
+      if (dSq < rSq) {
+        const u = Math.sqrt(dSq) / r;
+        const depth = 0.13 + hash2d(cell, 76.4) * 0.09;
+        dip += 0.5 * (1 + Math.cos(u * Math.PI)) * depth * roadEdge;
+      }
+    }
+    return dip * blend;
   }
 
   sampleHeight(x, z) {
@@ -976,7 +1471,8 @@ export class TerrainSystem {
     // Banked road edges gently cradle vehicle while allowing high-edge drops
     const absLat = Math.abs(lat);
     const bank = absLat > ROAD_HALF_WIDTH ? (absLat - ROAD_HALF_WIDTH) * 0.42 : 0;
-    return (macro + ramp) * blend + ripple + bank;
+    const dip = this.sampleRoadDip(x, z, lat);
+    return (macro + ramp) * blend + ripple + bank - dip;
   }
 
   sampleWheelHeight(x, z) {
@@ -1006,6 +1502,160 @@ export class TerrainSystem {
     const hB = this.sampleHeight(x, z - e);
     const hF = this.sampleHeight(x, z + e);
     return out.set(hL - hR, 2 * e, hB - hF).normalize();
+  }
+
+  setVehicleContext(pos, vel, timeSec) {
+    if (pos) {
+      this.uCarPos.value.copy(pos);
+      if (this.skyDome) {
+        this.skyDome.mesh.position.set(pos.x, pos.y * 0.35, pos.z);
+      }
+    }
+    if (vel) this.uCarVel.value.copy(vel);
+    if (timeSec !== undefined) this.uTime.value = timeSec;
+  }
+
+  updateDynamicRocks(dt, physics, clodPool, biome) {
+    if (!this.looseMesh || !this.looseRocks || !physics) return;
+    const safeDt = Math.min(dt, 0.05);
+    const rocks = this.looseRocks;
+    const d = this._dummy;
+    const px = physics.pos.x;
+    const py = physics.pos.y;
+    const pz = physics.pos.z;
+    const halfWB = physics.spec.wheelbase * 0.5;
+    const halfTW = physics.spec.trackWidth * 0.5;
+    const fwdX = physics._fwd.x;
+    const fwdZ = physics._fwd.z;
+    const rightX = physics._right.x;
+    const rightZ = physics._right.z;
+    const speed = Math.abs(physics.forwardSpeed);
+
+    // 4 wheel world XZ coordinates computed without heap allocations
+    const w0x = px + rightX * halfTW + fwdX * halfWB;
+    const w0z = pz + rightZ * halfTW + fwdZ * halfWB;
+    const w1x = px - rightX * halfTW + fwdX * halfWB;
+    const w1z = pz - rightZ * halfTW + fwdZ * halfWB;
+    const w2x = px + rightX * halfTW - fwdX * halfWB;
+    const w2z = pz + rightZ * halfTW - fwdZ * halfWB;
+    const w3x = px - rightX * halfTW - fwdX * halfWB;
+    const w3z = pz - rightZ * halfTW - fwdZ * halfWB;
+
+    let anyDirty = false;
+    for (let i = 0; i < rocks.length; i++) {
+      const s = rocks[i];
+      if (!s.active) continue;
+      if (s.hitCooldown > 0) s.hitCooldown = Math.max(0, s.hitCooldown - safeDt);
+
+      // Proximity check against 4 wheels and vehicle center
+      if (s.hitCooldown <= 0 && Math.abs(s.z - pz) < 4.0 && Math.abs(s.x - px) < 4.0 && Math.abs(s.y - py) < 2.2) {
+        let hitDx = 0;
+        let hitDz = 0;
+        let hitFound = false;
+        const wheelReachSq = (0.68 + s.radius) * (0.68 + s.radius);
+        const d0 = (s.x - w0x) * (s.x - w0x) + (s.z - w0z) * (s.z - w0z);
+        const d1 = (s.x - w1x) * (s.x - w1x) + (s.z - w1z) * (s.z - w1z);
+        const d2 = (s.x - w2x) * (s.x - w2x) + (s.z - w2z) * (s.z - w2z);
+        const d3 = (s.x - w3x) * (s.x - w3x) + (s.z - w3z) * (s.z - w3z);
+        const dc = (s.x - px) * (s.x - px) + (s.z - pz) * (s.z - pz);
+
+        if (d0 < wheelReachSq) { hitDx = s.x - w0x; hitDz = s.z - w0z; hitFound = true; }
+        else if (d1 < wheelReachSq) { hitDx = s.x - w1x; hitDz = s.z - w1z; hitFound = true; }
+        else if (d2 < wheelReachSq) { hitDx = s.x - w2x; hitDz = s.z - w2z; hitFound = true; }
+        else if (d3 < wheelReachSq) { hitDx = s.x - w3x; hitDz = s.z - w3z; hitFound = true; }
+        else if (dc < (1.25 + s.radius) * (1.25 + s.radius)) { hitDx = s.x - px; hitDz = s.z - pz; hitFound = true; }
+
+        if (hitFound && speed > 0.5) {
+          const len = Math.max(0.05, Math.hypot(hitDx, hitDz));
+          const nx = hitDx / len;
+          const nz = hitDz / len;
+          const kick = Math.min(15.0, 3.2 + speed * 0.42);
+          s.vx = nx * kick - fwdX * speed * 0.22;
+          s.vz = nz * kick - fwdZ * speed * 0.22;
+          s.vy = 2.2 + Math.min(4.8, speed * 0.14);
+          s.vrx = (Math.random() - 0.5) * 14;
+          s.vry = (Math.random() - 0.5) * 12;
+          s.settled = false;
+          s.hitCooldown = 0.22;
+
+          if (clodPool) {
+            const pHex = biome?.id === 'arctic' ? '#9eb2bf' : biome?.id === 'desert' ? '#9c7148' : '#5e554d';
+            clodPool.emit(s.x, s.y + 0.06, s.z, s.vx * 0.5, s.vy * 0.85, s.vz * 0.5, pHex, 0.72, 0.48);
+          }
+        }
+      }
+
+      if (!s.settled) {
+        anyDirty = true;
+        s.vy -= 20.5 * safeDt;
+        s.x += s.vx * safeDt;
+        s.y += s.vy * safeDt;
+        s.z += s.vz * safeDt;
+        s.rx += s.vrx * safeDt;
+        s.ry += s.vry * safeDt;
+        const gy = this.sampleHeight(s.x, s.z) + s.sy * 0.10;
+        if (s.y <= gy) {
+          s.y = gy;
+          if (s.vy < -1.8) {
+            s.vy = -s.vy * 0.34;
+            s.vx *= 0.62;
+            s.vz *= 0.62;
+            s.vrx *= 0.6;
+            s.vry *= 0.6;
+          } else {
+            s.vy = 0;
+            s.vx *= Math.exp(-9.0 * safeDt);
+            s.vz *= Math.exp(-9.0 * safeDt);
+            s.vrx *= Math.exp(-8.0 * safeDt);
+            s.vry *= Math.exp(-8.0 * safeDt);
+            if (s.vx * s.vx + s.vz * s.vz < 0.04) {
+              s.vx = 0;
+              s.vz = 0;
+              s.settled = true;
+            }
+          }
+        }
+        d.position.set(s.x, s.y, s.z);
+        d.rotation.set(s.rx, s.ry, s.rz);
+        d.scale.set(s.sx, s.sy, s.sz);
+        d.updateMatrix();
+        this.looseMesh.setMatrixAt(i, d.matrix);
+      }
+    }
+    if (anyDirty) {
+      this.looseMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // Reactive foliage rustle when vehicle brushes past roadside shrubs
+    if (clodPool && speed > 3.5 && this.shrubSpots.length > 0) {
+      const leafHex = biome?.id === 'arctic' ? '#d8eef7' : biome?.id === 'desert' ? '#9c8a48' : '#4a8f38';
+      for (let i = 0; i < this.shrubSpots.length; i++) {
+        const sh = this.shrubSpots[i];
+        if (sh.rustleCooldown > 0) {
+          sh.rustleCooldown = Math.max(0, sh.rustleCooldown - safeDt);
+          continue;
+        }
+        const dx = sh.x - px;
+        const dz = sh.z - pz;
+        const rSum = 1.65 + sh.radius;
+        if (dx * dx + dz * dz < rSum * rSum && Math.abs(sh.y - py) < 2.2) {
+          sh.rustleCooldown = 0.75;
+          for (let k = 0; k < 3; k++) {
+            clodPool.emit(
+              sh.x + (Math.random() - 0.5) * 0.4,
+              sh.y + 0.35 + Math.random() * 0.35,
+              sh.z + (Math.random() - 0.5) * 0.4,
+              fwdX * speed * 0.2 + (Math.random() - 0.5) * 2.4,
+              1.6 + Math.random() * 2.2,
+              fwdZ * speed * 0.2 + (Math.random() - 0.5) * 2.4,
+              leafHex,
+              0.68,
+              0.52
+            );
+          }
+        }
+      }
+    }
   }
 
   updateAroundZ(playerZ) {
@@ -1039,6 +1689,22 @@ export class TerrainSystem {
     this.overheads = this.overheads.filter((o) => o.chunkIdx >= this.currentChunkIdx - 1);
     this.obstacles = this.obstacles.filter((o) => o.chunkIdx >= this.currentChunkIdx - 1);
     this.wheelBumps = this.wheelBumps.filter((b) => b.chunkIdx >= this.currentChunkIdx - 1);
+    this.shrubSpots = this.shrubSpots.filter((s) => s.chunkIdx >= this.currentChunkIdx - 1);
+    if (this.looseMesh && this.looseRocks) {
+      let hid = false;
+      this._dummy.position.set(0, -999, 0);
+      this._dummy.scale.set(0, 0, 0);
+      this._dummy.updateMatrix();
+      for (let i = 0; i < this.looseRocks.length; i++) {
+        const lr = this.looseRocks[i];
+        if (lr.active && lr.chunkIdx < this.currentChunkIdx - 1) {
+          lr.active = false;
+          this.looseMesh.setMatrixAt(i, this._dummy.matrix);
+          hid = true;
+        }
+      }
+      if (hid) this.looseMesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   animatePickups(timeSec) {
@@ -1072,6 +1738,7 @@ export class TerrainSystem {
       this._populateFoliageBundle(foliageBundle, startZ, chunkIdx, biome);
       group.add(foliageBundle.group);
 
+      this._spawnLooseRocksForChunk(startZ, chunkIdx, biome);
       this._populateGiantProps(group, startZ, chunkIdx, biome);
       this._populatePickupsAndArches(group, startZ, endZ, chunkIdx, biome);
     }
@@ -1081,8 +1748,8 @@ export class TerrainSystem {
   }
 
   _buildChunkGeometry(startZ, endZ, biome) {
-    const stepsZ = 44;
-    const colsX = 14;
+    const stepsZ = 64;
+    const colsX = 18;
     const positions = [];
     const uvs = [];
     const colors = [];
@@ -1094,9 +1761,11 @@ export class TerrainSystem {
       const cx = this.sampleRoadCenterX(z);
       for (let ix = 0; ix <= colsX; ix++) {
         const u = (ix / colsX) * 2 - 1;
-        const lat = u * SHOULDER_HALF_WIDTH;
+        // Concentrate vertex density across the road & ruts while keeping wide hill shoulders
+        const lat = Math.sign(u) * (Math.abs(u) * 0.45 + Math.pow(Math.abs(u), 2.15) * 0.55) * SHOULDER_HALF_WIDTH;
         const x = cx + lat;
         const y = this.sampleHeight(x, z);
+        const dip = this.sampleRoadDip(x, z, lat);
         positions.push(x, y, z);
         uvs.push(lat * 0.14 + 0.5, z * 0.14);
 
@@ -1105,8 +1774,10 @@ export class TerrainSystem {
         const mask = Math.max(0, Math.min(1, 1 - (aLat - (ROAD_HALF_WIDTH - 1.1)) / 2.0));
         roadMasks.push(mask);
 
-        // Subtle vertex AO darkening on outer slopes & clean white base for PBR textures
-        const shade = 0.92 + Math.max(-0.08, Math.min(0.08, y * 0.01));
+        // Ambient occlusion darkening inside road potholes, ruts & ditch border
+        const ditchAO = Math.exp(-Math.pow((aLat - (ROAD_HALF_WIDTH + 0.8)) / 1.4, 2)) * 0.10;
+        const dipAO = Math.min(0.24, dip * 0.95);
+        const shade = Math.max(0.68, Math.min(1.04, 0.94 + y * 0.008 - dipAO - ditchAO));
         colors.push(shade, shade, shade);
       }
     }
@@ -1151,9 +1822,9 @@ export class TerrainSystem {
       let obsTag = 'ROADSIDE OBSTACLE';
 
       // Prominent "Toxa Ai Studio" roadside billboards on alternating left/right shoulders across biomes
-      if (i === 1 || i === 6) {
-        const signSide = (chunkIdx + (i === 1 ? 0 : 1)) % 2 === 0 ? -1 : 1;
-        const signX = this.sampleRoadCenterX(z) + signSide * (ROAD_HALF_WIDTH + 3.15);
+      if (i === 2 || i === 7) {
+        const signSide = (chunkIdx + (i === 2 ? 0 : 1)) % 2 === 0 ? -1 : 1;
+        const signX = this.sampleRoadCenterX(z) + signSide * (ROAD_HALF_WIDTH + 4.75);
         const signY = this.sampleHeight(signX, z);
         prop = new THREE.Group();
         const pole = new THREE.Mesh(this._sharedGeos.signPole, this._sharedMats.signPole);
@@ -1167,7 +1838,7 @@ export class TerrainSystem {
         faceBack.rotation.y = Math.PI;
         prop.add(pole, board, faceFront, faceBack);
         prop.position.set(signX, signY, z);
-        prop.rotation.y = Math.PI + signSide * 0.24;
+        prop.rotation.y = Math.PI + signSide * 0.28;
         prop.traverse((c) => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
         group.add(prop);
 
@@ -1393,6 +2064,13 @@ export class TerrainSystem {
 
   dispose() {
     this.clear();
+    if (this.skyDome?.mesh) {
+      this.scene.remove(this.skyDome.mesh);
+    }
+    if (this.looseMesh) {
+      this.scene.remove(this.looseMesh);
+      this.looseMesh.dispose();
+    }
     if (this.mountainsGroup) {
       this.scene.remove(this.mountainsGroup);
     }
@@ -1402,6 +2080,7 @@ export class TerrainSystem {
     for (const bundle of this._foliagePool) {
       bundle.grass.dispose();
       bundle.rocks.dispose();
+      bundle.boulders.dispose();
       bundle.shrubs.dispose();
       bundle.pineCanopies.dispose();
       bundle.pineTrunks.dispose();
