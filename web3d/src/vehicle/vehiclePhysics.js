@@ -40,6 +40,8 @@ export class VehiclePhysics {
     this.wheelComp = [0, 0, 0, 0];     // FL, FR, RL, RR upward travel inside arches
     this.prevWheelComp = [0, 0, 0, 0];
     this.wheelGround = [false, false, false, false];
+    this.wheelSpinAngles = [0, 0, 0, 0];
+    this.wheelAngVel = [0, 0, 0, 0];
 
     this.forwardSpeed = 0;
     this.latSpeed = 0;
@@ -47,11 +49,14 @@ export class VehiclePhysics {
     this.accelLat = 0;
     this.accelVert = 0;
     this.isBraking = false;
+    this.isAccelerating = false;
 
     this.isDriverDead = false;
     this.deathReason = '';
     this.fuelSeconds = 65;
     this.maxFuelSeconds = 65;
+    this.engineStopped = false;
+    this._outOfFuelTimer = 0;
     this.nitroTimer = 0;
     this.stuckTimer = 0;
     this.canNudge = false;
@@ -145,6 +150,8 @@ export class VehiclePhysics {
     this.wheelComp.fill(0.08);
     this.prevWheelComp.fill(0.08);
     this.wheelGround.fill(true);
+    this.wheelSpinAngles.fill(0);
+    this.wheelAngVel.fill(0);
 
     this.forwardSpeed = 0;
     this.latSpeed = 0;
@@ -152,11 +159,14 @@ export class VehiclePhysics {
     this.accelLat = 0;
     this.accelVert = 0;
     this.isBraking = false;
+    this.isAccelerating = false;
 
     this.isDriverDead = false;
     this.deathReason = '';
     this.maxFuelSeconds = this.spec.fuelSeconds;
     this.fuelSeconds = this.spec.fuelSeconds;
+    this.engineStopped = false;
+    this._outOfFuelTimer = 0;
     this.nitroTimer = 0;
     this.stuckTimer = 0;
     this.canNudge = false;
@@ -187,6 +197,8 @@ export class VehiclePhysics {
     this.isDriverDead = false;
     this.deathReason = '';
     this.fuelSeconds = Math.max(this.fuelSeconds, this.maxFuelSeconds * 0.65);
+    this.engineStopped = false;
+    this._outOfFuelTimer = 0;
     this.pos.set(safeX, groundY + this.spec.wheelRadius + this.spec.restLength + 0.5, safeZ);
     this.vel.set(0, 0, 0);
     this.yaw = 0;
@@ -232,11 +244,22 @@ export class VehiclePhysics {
     if (!this.isDriverDead) {
       const burnRate = input.gas ? 0.80 : 0.24;
       this.fuelSeconds = Math.max(0, this.fuelSeconds - safeDt * burnRate);
-      if (this.fuelSeconds <= this.maxFuelSeconds * 0.2 && !this.lowFuelWarned) {
-        this.lowFuelWarned = true;
-        if (callbacks.onLowFuel) callbacks.onLowFuel();
-      } else if (this.fuelSeconds > this.maxFuelSeconds * 0.25) {
-        this.lowFuelWarned = false;
+      if (this.fuelSeconds <= 0) {
+        if (!this.engineStopped) {
+          this.engineStopped = true;
+          this.nitroTimer = 0;
+          if (callbacks.onEngineStop) callbacks.onEngineStop();
+        }
+        this._outOfFuelTimer += safeDt;
+      } else {
+        this.engineStopped = false;
+        this._outOfFuelTimer = 0;
+        if (this.fuelSeconds <= this.maxFuelSeconds * 0.2 && !this.lowFuelWarned) {
+          this.lowFuelWarned = true;
+          if (callbacks.onLowFuel) callbacks.onLowFuel();
+        } else if (this.fuelSeconds > this.maxFuelSeconds * 0.25) {
+          this.lowFuelWarned = false;
+        }
       }
       if (this.nitroTimer > 0) this.nitroTimer = Math.max(0, this.nitroTimer - safeDt);
     }
@@ -276,7 +299,7 @@ export class VehiclePhysics {
       this.canNudge = false;
     }
 
-    if (!this.isDriverDead && this.fuelSeconds <= 0 && Math.abs(this.forwardSpeed) < 0.55) {
+    if (!this.isDriverDead && this.fuelSeconds <= 0 && (Math.abs(this.forwardSpeed) < 0.55 || this._outOfFuelTimer >= 3.5)) {
       if (callbacks.onOutOfFuel) callbacks.onOutOfFuel();
     }
   }
@@ -290,9 +313,10 @@ export class VehiclePhysics {
     const halfTW = s.trackWidth * 0.5;
     const mountY = 0.12;
     const maxComp = s.restLength + 0.18;
+    const minDroop = -s.restLength * 0.14;
 
     const kWheel = s.springStiffness * 0.056;
-    const dWheel = s.damping * 0.22;
+    const dWheel = s.damping * 0.165;
 
     if (this._impactCooldown > 0) {
       this._impactCooldown = Math.max(0, this._impactCooldown - dt);
@@ -353,8 +377,8 @@ export class VehiclePhysics {
         // Left (+X) pushing up leans body RIGHT (positive roll angle in YXZ)
         rollTorque += springForce * xSign * 0.78;
       } else {
-        // Unloaded wheel extends smoothly down inside arch
-        this.wheelComp[i] = THREE.MathUtils.lerp(this.wheelComp[i], 0, dt * 16);
+        // Unloaded wheel extends smoothly down into negative droop over crests/jumps
+        this.wheelComp[i] = THREE.MathUtils.lerp(this.wheelComp[i], minDroop, dt * 14);
         this.wheelGround[i] = false;
       }
     }
@@ -377,6 +401,7 @@ export class VehiclePhysics {
     const throttle = canPower && input.gas ? 1 : 0;
     const brake = !this.isDriverDead && input.brake ? 1 : 0;
     this.isBraking = brake > 0;
+    this.isAccelerating = throttle > 0;
 
     // Smooth steering input (+1 left -> +X, -1 right -> -X)
     const steerTarget = !this.isDriverDead ? (input.steerLeft ? 1 : 0) - (input.steerRight ? 1 : 0) : 0;
@@ -384,10 +409,13 @@ export class VehiclePhysics {
     this.steerAngle = THREE.MathUtils.lerp(this.steerAngle, steerTarget * 0.42 * speedSteerScale, dt * 11);
 
     if (groundedCount > 0) {
-      // Landing shock detection + stunt resolution
+      // Landing shock detection + multi-bounce pitch settling impulse + stunt resolution
       if (this.wasAirborne && this.airtime > 0.35) {
         const impact = Math.abs(Math.min(0, this.vel.y));
         if (callbacks.onLanding) callbacks.onLanding(impact);
+        if (impact > 4.0) {
+          this.pitchVel += clamp(impact * 0.14, 0, 1.4) * (this.pitch >= 0 ? 1 : -1);
+        }
         if (Math.abs(this.airPitchAccum) >= Math.PI * 1.45) {
           const completed = Math.max(1, Math.round(Math.abs(this.airPitchAccum) / (Math.PI * 1.8)));
           this.flips += completed;
@@ -420,7 +448,7 @@ export class VehiclePhysics {
         const drive = (s.torque / s.mass) * grip * 1.28 * headroom * lowEndBoost * nitroMult;
         longAccel += drive;
         // Dynamic Acceleration Rear Squat (compresses rear, lifts nose slightly!)
-        pitchTorque -= (drive * 0.20) / s.mass;
+        pitchTorque -= (drive * 0.28) / s.mass;
       }
 
       if (brake > 0) {
@@ -428,15 +456,16 @@ export class VehiclePhysics {
           const brkForce = 28.0 * grip;
           longAccel -= brkForce;
           // Dynamic Braking Front Dive (dives nose forward into front suspension!)
-          pitchTorque += (brkForce * 0.25) / s.mass;
+          pitchTorque += (brkForce * 0.34) / s.mass;
         } else if (canPower) {
           // Reverse gear
           longAccel -= 12.0 * grip * clamp(1.0 - Math.max(0, -this.forwardSpeed) / 11, 0, 1);
         }
       }
 
-      // Rolling resistance + aero drag
-      longAccel -= this.forwardSpeed * (0.14 + Math.abs(this.forwardSpeed) * 0.0045);
+      // Rolling resistance + aero drag (+ engine-off compression drag when fuel is empty!)
+      const engineOffDrag = this.fuelSeconds <= 0 ? 0.95 : 0.0;
+      longAccel -= this.forwardSpeed * (0.14 + engineOffDrag + Math.abs(this.forwardSpeed) * 0.0045);
       this.forwardSpeed += longAccel * dt;
 
       // Steering yaw kinematics + cornering body roll
@@ -448,7 +477,7 @@ export class VehiclePhysics {
       // Lateral tire grip eliminates drifting uncontrollably while preserving weighty body roll
       const centLatAccel = this.forwardSpeed * this.yawRate;
       this.latSpeed = THREE.MathUtils.lerp(this.latSpeed, 0, Math.min(1, dt * 7.8 * grip));
-      rollTorque += clamp(centLatAccel * 0.42, -9.0, 9.0);
+      rollTorque += clamp(centLatAccel * 0.56, -11.5, 11.5);
 
       // Gentle road alignment helper when NOT manually steering sharply (keeps arcade flow crisp)
       if (steerTarget === 0 && Math.abs(this.forwardSpeed) > 3.5) {
@@ -467,9 +496,9 @@ export class VehiclePhysics {
       this.vel.x = outFwdX * this.forwardSpeed + outRightX * this.latSpeed;
       this.vel.z = outFwdZ * this.forwardSpeed + outRightZ * this.latSpeed;
 
-      // Integrate suspension pitch & roll with crisp damping (no ping-pong bounce)
-      this.pitchVel = (this.pitchVel + (pitchTorque / Math.max(0.65, s.mass)) * dt) * Math.exp(-9.2 * dt);
-      this.rollVel = (this.rollVel + (rollTorque / Math.max(0.65, s.mass)) * dt) * Math.exp(-10.5 * dt);
+      // Integrate suspension pitch & roll with realistic multi-bounce coilover damping
+      this.pitchVel = (this.pitchVel + (pitchTorque / Math.max(0.65, s.mass)) * dt) * Math.exp(-6.2 * dt);
+      this.rollVel = (this.rollVel + (rollTorque / Math.max(0.65, s.mass)) * dt) * Math.exp(-6.8 * dt);
       this.pitch = clamp(this.pitch + this.pitchVel * dt, -1.1, 1.1);
       this.roll = clamp(this.roll + this.rollVel * dt, -1.25, 1.25);
     } else {
@@ -495,6 +524,33 @@ export class VehiclePhysics {
 
       this.vel.x *= Math.exp(-0.08 * dt);
       this.vel.z *= Math.exp(-0.08 * dt);
+    }
+
+    // Per-wheel independent angular velocity (ground traction, corner diff, brake slowdown, air spin)
+    const invR = 1 / Math.max(0.28, s.wheelRadius);
+    for (let i = 0; i < 4; i++) {
+      const xSign = this._cornerSpecs[i][2];
+      const diffMult = 1.0 - this.steerAngle * 0.24 * xSign;
+      if (this.wheelGround[i]) {
+        const groundW = this.forwardSpeed * invR * diffMult;
+        if (brake > 0 && Math.abs(this.forwardSpeed) > 0.8) {
+          this.wheelAngVel[i] = THREE.MathUtils.lerp(this.wheelAngVel[i], groundW * 0.25, dt * 22);
+        } else if (throttle > 0 && i >= 2) {
+          const slipBonus = 1.0 + Math.max(0, 1.2 - biome.friction) * 0.22;
+          this.wheelAngVel[i] = THREE.MathUtils.lerp(this.wheelAngVel[i], groundW * slipBonus + 3.5, dt * 18);
+        } else {
+          this.wheelAngVel[i] = THREE.MathUtils.lerp(this.wheelAngVel[i], groundW, dt * 26);
+        }
+      } else {
+        if (brake > 0) {
+          this.wheelAngVel[i] = THREE.MathUtils.lerp(this.wheelAngVel[i], 0, dt * 16);
+        } else if (throttle > 0 && i >= 2) {
+          this.wheelAngVel[i] = clamp(this.wheelAngVel[i] + 28.0 * dt, -40, s.topSpeed * invR * 1.25);
+        } else {
+          this.wheelAngVel[i] *= Math.exp(-1.4 * dt);
+        }
+      }
+      this.wheelSpinAngles[i] += this.wheelAngVel[i] * dt;
     }
 
     // Advance position & prevent driving behind start barrier or off-track void
@@ -787,7 +843,8 @@ export class VehiclePhysics {
     const px = this.pos.x;
     const py = this.pos.y;
     const pz = this.pos.z;
-    const reachSq = 2.35 * 2.35;
+    const coinReachSq = 2.45 * 2.45;
+    const fuelReachSq = 2.60 * 2.60;
 
     for (let i = 0; i < terrain.pickups.length; i++) {
       const p = terrain.pickups[i];
@@ -795,17 +852,22 @@ export class VehiclePhysics {
       const dx = p.x - px;
       const dy = p.baseY - py;
       const dz = p.z - pz;
+      const reachSq = p.type === 'fuel' ? fuelReachSq : coinReachSq;
       if (dx * dx + dy * dy + dz * dz <= reachSq) {
         p.collected = true;
-        p.mesh.visible = false;
+        p.collecting = true;
+        p.collectT = 0;
+        p.startX = p.mesh.position.x;
+        p.startY = p.mesh.position.y;
+        p.startZ = p.mesh.position.z;
         if (p.type === 'coin') {
           this.score += 100;
-          if (callbacks.onCoin) callbacks.onCoin(5);
+          if (callbacks.onCoin) callbacks.onCoin(5, p.x, p.baseY, p.z);
         } else if (p.type === 'fuel') {
           this.fuelSeconds = this.maxFuelSeconds;
           this.nitroTimer = 3.0;
           this.score += 250;
-          if (callbacks.onFuel) callbacks.onFuel();
+          if (callbacks.onFuel) callbacks.onFuel(p.x, p.baseY, p.z);
         }
       }
     }

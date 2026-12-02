@@ -6,8 +6,13 @@ class WebAudioEngine {
     this.unlocked = false;
     this.engineOsc = null;
     this.engineSub = null;
+    this.engineHarm = null;
     this.engineFilter = null;
     this.engineGain = null;
+    this.tireFilter = null;
+    this.tireGain = null;
+    this.brakeFilter = null;
+    this.brakeGain = null;
     this.windGain = null;
     this.musicGain = null;
     this.noiseBuffer = null;
@@ -59,6 +64,12 @@ class WebAudioEngine {
     this.engineSub.type = 'triangle';
     this.engineSub.frequency.value = 27;
 
+    this.engineHarm = ctx.createOscillator();
+    this.engineHarm.type = 'square';
+    this.engineHarm.frequency.value = 81;
+    const harmGain = ctx.createGain();
+    harmGain.gain.value = 0.18;
+
     this.engineFilter = ctx.createBiquadFilter();
     this.engineFilter.type = 'lowpass';
     this.engineFilter.frequency.value = 260;
@@ -68,10 +79,43 @@ class WebAudioEngine {
 
     this.engineOsc.connect(this.engineFilter);
     this.engineSub.connect(this.engineFilter);
+    this.engineHarm.connect(harmGain);
+    harmGain.connect(this.engineFilter);
     this.engineFilter.connect(this.engineGain);
     this.engineGain.connect(ctx.destination);
     this.engineOsc.start();
     this.engineSub.start();
+    this.engineHarm.start();
+
+    // Tire rolling dirt/gravel loop
+    const tireSrc = ctx.createBufferSource();
+    tireSrc.buffer = this.noiseBuffer;
+    tireSrc.loop = true;
+    this.tireFilter = ctx.createBiquadFilter();
+    this.tireFilter.type = 'bandpass';
+    this.tireFilter.frequency.value = 280;
+    this.tireFilter.Q.value = 0.85;
+    this.tireGain = ctx.createGain();
+    this.tireGain.gain.value = 0;
+    tireSrc.connect(this.tireFilter);
+    this.tireFilter.connect(this.tireGain);
+    this.tireGain.connect(ctx.destination);
+    tireSrc.start();
+
+    // Brake / tire skid scrub loop
+    const brakeSrc = ctx.createBufferSource();
+    brakeSrc.buffer = this.noiseBuffer;
+    brakeSrc.loop = true;
+    this.brakeFilter = ctx.createBiquadFilter();
+    this.brakeFilter.type = 'bandpass';
+    this.brakeFilter.frequency.value = 1150;
+    this.brakeFilter.Q.value = 2.4;
+    this.brakeGain = ctx.createGain();
+    this.brakeGain.gain.value = 0;
+    brakeSrc.connect(this.brakeFilter);
+    this.brakeFilter.connect(this.brakeGain);
+    this.brakeGain.connect(ctx.destination);
+    brakeSrc.start();
 
     const windSrc = ctx.createBufferSource();
     windSrc.buffer = this.noiseBuffer;
@@ -192,26 +236,53 @@ class WebAudioEngine {
     this.engineActive = active;
     if (!this.engineGain || !this.ctx) return;
     if (!active || !this._canSfx()) {
-      this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
-      if (this.windGain) this.windGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+      const now = this.ctx.currentTime;
+      this.engineGain.gain.setTargetAtTime(0, now, 0.05);
+      if (this.windGain) this.windGain.gain.setTargetAtTime(0, now, 0.08);
+      if (this.tireGain) this.tireGain.gain.setTargetAtTime(0, now, 0.06);
+      if (this.brakeGain) this.brakeGain.gain.setTargetAtTime(0, now, 0.05);
     }
   }
 
-  updateEngine(speedRatio, gasActive, windIntensity) {
+  updateEngine(speedRatio, gasActive, windIntensity, groundedRatio = 1, brakeIntensity = 0, engineAlive = true) {
     if (!this.ctx || !this.engineGain) return;
     const now = this.ctx.currentTime;
     if (!this.engineActive || !this._canSfx()) {
       this.engineGain.gain.setTargetAtTime(0, now, 0.05);
       this.windGain.gain.setTargetAtTime(0, now, 0.08);
+      if (this.tireGain) this.tireGain.gain.setTargetAtTime(0, now, 0.06);
+      if (this.brakeGain) this.brakeGain.gain.setTargetAtTime(0, now, 0.05);
       return;
     }
     const r = Math.max(0, Math.min(1, speedRatio));
-    const baseFreq = 48 + r * 125 + (gasActive ? 16 : 0);
-    this.engineOsc.frequency.setTargetAtTime(baseFreq, now, 0.04);
-    this.engineSub.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.04);
-    this.engineFilter.frequency.setTargetAtTime(220 + r * 900 + (gasActive ? 260 : 0), now, 0.05);
-    this.engineGain.gain.setTargetAtTime(gasActive ? 0.095 : 0.045, now, 0.05);
+    if (engineAlive) {
+      const baseFreq = 48 + r * 125 + (gasActive ? 18 : 0);
+      this.engineOsc.frequency.setTargetAtTime(baseFreq, now, 0.04);
+      this.engineSub.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.04);
+      if (this.engineHarm) this.engineHarm.frequency.setTargetAtTime(baseFreq * 1.5, now, 0.04);
+      this.engineFilter.frequency.setTargetAtTime(220 + r * 920 + (gasActive ? 280 : 0), now, 0.05);
+      this.engineGain.gain.setTargetAtTime(gasActive ? 0.095 : 0.042, now, 0.05);
+    } else {
+      this.engineGain.gain.setTargetAtTime(0, now, 0.08);
+    }
+
+    const gnd = Math.max(0, Math.min(1, groundedRatio));
+    if (this.tireGain && this.tireFilter) {
+      this.tireFilter.frequency.setTargetAtTime(240 + r * 420, now, 0.06);
+      this.tireGain.gain.setTargetAtTime(gnd * Math.min(0.085, r * 0.095), now, 0.06);
+    }
+    if (this.brakeGain && this.brakeFilter) {
+      const brk = Math.max(0, Math.min(1, brakeIntensity)) * gnd;
+      this.brakeFilter.frequency.setTargetAtTime(980 + r * 520, now, 0.05);
+      this.brakeGain.gain.setTargetAtTime(brk * 0.075, now, 0.04);
+    }
     this.windGain.gain.setTargetAtTime(Math.max(0, Math.min(1, windIntensity)) * 0.09, now, 0.08);
+  }
+
+  playEngineStop() {
+    if (!this._canSfx()) return;
+    this.playTone(98, 28, 0.45, 'sawtooth', 0.14);
+    setTimeout(() => this.playTone(62, 24, 0.32, 'triangle', 0.10), 120);
   }
 
   playNeckSnap() {
@@ -289,10 +360,12 @@ class WebAudioEngine {
     this.lastCoinMs = ms;
     const pitch = 1 + (this.coinCombo / 7) * 0.5;
     this.playTone(960 * pitch, 1480 * pitch, 0.12, 'sine', 0.16);
+    this.playTone(1920 * pitch, 2400 * pitch, 0.09, 'triangle', 0.08);
   }
 
   playFuel() {
-    this.playTone(300, 740, 0.28, 'triangle', 0.18);
+    this.playTone(210, 360, 0.14, 'sine', 0.16);
+    setTimeout(() => this.playTone(340, 780, 0.28, 'triangle', 0.18), 90);
   }
 
   playLanding(impactSpeed) {

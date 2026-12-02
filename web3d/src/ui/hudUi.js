@@ -54,6 +54,7 @@ export class HudUi {
     this._touchPointers = new Map(); // pointerId -> action name
     this._hudEls = null;
     this._toastTimer = 0;
+    this._displayFuelRatio = 1.0;
 
     this._bindGlobalInput();
   }
@@ -278,6 +279,7 @@ export class HudUi {
 
   renderGameHud(camModeIdx = 0) {
     this.clearInputs();
+    this._displayFuelRatio = 1.0;
     const camName = CAMERA_MODES[camModeIdx] || CAMERA_MODES[0];
 
     this.root.innerHTML = `
@@ -421,7 +423,10 @@ export class HudUi {
     h.flips.textContent = `Flips: ${physics.flips}`;
 
     const fuelRatio = Math.max(0, Math.min(1, physics.fuelSeconds / Math.max(1, physics.maxFuelSeconds)));
-    h.fuelBar.style.width = `${Math.round(fuelRatio * 100)}%`;
+    const rate = fuelRatio > this._displayFuelRatio ? 8.5 : 18.0;
+    this._displayFuelRatio += (fuelRatio - this._displayFuelRatio) * (1 - Math.exp(-rate * Math.min(dt, 0.05)));
+    if (Math.abs(fuelRatio - this._displayFuelRatio) < 0.002) this._displayFuelRatio = fuelRatio;
+    h.fuelBar.style.width = `${(this._displayFuelRatio * 100).toFixed(1)}%`;
     h.fuelBar.classList.toggle('low', fuelRatio <= 0.22);
     if (fuelRatio > 0.22) {
       h.fuelBar.style.background = fuelRatio > 0.5 ? '#43a047' : '#ffb300';

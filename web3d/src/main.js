@@ -933,7 +933,7 @@ class TinyRide3DApp {
       this.carModel.updateContactShadow(this.terrain.sampleHeight(this.physics.pos.x, this.physics.pos.z), this._aoGroundNormal, this.physics.yaw);
       this.camCtrl.updateMenuOrbit(this.totalTime, this.physics.pos);
       this.terrain.setVehicleContext(this.physics.pos, this.physics.vel, this.totalTime);
-      this.terrain.animatePickups(this.totalTime);
+      this.terrain.animatePickups(this.totalTime, rawDt, this.physics.pos);
       this._updateSunLight(rawDt);
       this._renderScene(rawDt);
     } else if (this.state === STATE.COUNTDOWN) {
@@ -959,7 +959,7 @@ class TinyRide3DApp {
       this.carModel.updateContactShadow(this.terrain.sampleHeight(this.physics.pos.x, this.physics.pos.z), this._aoGroundNormal, this.physics.yaw);
       this.camCtrl.update(rawDt, this.physics, this.carModel, this.terrain);
       this.terrain.setVehicleContext(this.physics.pos, this.physics.vel, this.totalTime);
-      this.terrain.animatePickups(this.totalTime);
+      this.terrain.animatePickups(this.totalTime, rawDt, this.physics.pos);
       this._updateSunLight(rawDt);
       this._renderScene(rawDt);
     } else if (this.state === STATE.PLAYING || this.state === STATE.CRASH_SLOWMO) {
@@ -979,21 +979,57 @@ class TinyRide3DApp {
       const stepInput = this.state === STATE.PLAYING ? this.ui.input : emptyInput;
 
       this.physics.step(simDt, stepInput, this.terrain, this.dust, {
-        onCoin: (amt) => {
+        onCoin: (amt, cx, cy, cz) => {
           this.runCoins += amt;
           saveManager.addCoins(amt);
           webAudio.playCoin();
+          if (cx !== undefined) {
+            for (let k = 0; k < 5; k++) {
+              this.clodPool.emit(
+                cx + (Math.random() - 0.5) * 0.3,
+                cy + (Math.random() - 0.5) * 0.2,
+                cz + (Math.random() - 0.5) * 0.3,
+                (Math.random() - 0.5) * 4.5,
+                2.5 + Math.random() * 3.0,
+                (Math.random() - 0.5) * 4.5,
+                k % 2 === 0 ? 0xffd54f : 0xfff59d,
+                0.72,
+                0.42
+              );
+            }
+            this.smokePool.emit(cx, cy, cz, 0, 1.4, 0, 1.25, 0.95, 0.25, 0.4, 1.35, 0.65, 0.35);
+          }
         },
-        onFuel: () => {
+        onFuel: (fx, fy, fz) => {
           webAudio.playFuel();
           webAudio.playNitro();
           this._vibrate([12]);
           this._nitroHapticTimer = 0.28;
           this.ui.showToast('⛽ FULL FUEL + NITRO!', '#00e5ff', 1.2);
+          if (fx !== undefined) {
+            for (let k = 0; k < 7; k++) {
+              this.clodPool.emit(
+                fx + (Math.random() - 0.5) * 0.4,
+                fy + (Math.random() - 0.5) * 0.3,
+                fz + (Math.random() - 0.5) * 0.4,
+                (Math.random() - 0.5) * 5.2,
+                2.8 + Math.random() * 3.4,
+                (Math.random() - 0.5) * 5.2,
+                k % 2 === 0 ? 0xff7043 : 0x00e5ff,
+                0.85,
+                0.48
+              );
+            }
+            this.smokePool.emit(fx, fy, fz, 0, 1.6, 0, 0.2, 1.05, 1.35, 0.55, 1.85, 0.72, 0.42);
+          }
         },
         onLowFuel: () => {
           webAudio.playLowFuel();
           this.ui.showToast('⚠ LOW FUEL!', '#ff7043', 1.1);
+        },
+        onEngineStop: () => {
+          webAudio.playEngineStop();
+          this.ui.showToast('⛽ ENGINE STOPPED — OUT OF FUEL!', '#ff7043', 1.8);
         },
         onLanding: (impact) => {
           if (impact > 4.2) {
@@ -1021,7 +1057,7 @@ class TinyRide3DApp {
       }
       this.terrain.updateAroundZ(this.physics.pos.z);
       this.terrain.setVehicleContext(this.physics.pos, this.physics.vel, this.totalTime);
-      this.terrain.animatePickups(this.totalTime);
+      this.terrain.animatePickups(this.totalTime, simDt, this.physics.pos);
       this.terrain.updateDynamicRocks(simDt, this.physics, this.clodPool, biome);
       this.carModel.syncFromPhysics(this.physics, simDt);
       this.terrain.sampleSurfaceNormal(this.physics.pos.x, this.physics.pos.z, this._aoGroundNormal);
@@ -1046,10 +1082,19 @@ class TinyRide3DApp {
       this.ui.updateHud(rawDt, this.physics, biome, this.runCoins);
 
       if (this.state === STATE.PLAYING) {
+        let gndCount = 0;
+        for (let i = 0; i < 4; i++) if (this.physics.wheelGround[i]) gndCount++;
+        const spdAbs = Math.abs(this.physics.forwardSpeed);
+        const brkIntensity = (stepInput.brake && spdAbs > 2.0) || Math.abs(this.physics.latSpeed) > 2.8
+          ? Math.min(1, spdAbs / 18 + Math.abs(this.physics.latSpeed) / 10)
+          : 0;
         webAudio.updateEngine(
-          Math.min(1, Math.abs(this.physics.forwardSpeed) / Math.max(10, this.physics.spec.topSpeed)),
+          Math.min(1, spdAbs / Math.max(10, this.physics.spec.topSpeed)),
           stepInput.gas && this.physics.fuelSeconds > 0,
-          Math.min(1, Math.abs(this.physics.forwardSpeed) / 40)
+          Math.min(1, spdAbs / 40),
+          gndCount / 4,
+          brkIntensity,
+          !this.physics.engineStopped && !this.physics.isDriverDead
         );
       }
 

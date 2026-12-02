@@ -863,6 +863,7 @@ export class ConvertibleCarModel {
     this.chassisGroup.rotation.set(state.pitch, state.yaw, state.roll);
 
     const wheelComp = state.wheelComp;
+    const spinAngles = state.wheelSpinAngles;
     this.wheelSpinAngle += (state.forwardSpeed / Math.max(0.3, this.spec.wheelRadius)) * dt;
 
     for (let i = 0; i < 4; i++) {
@@ -876,17 +877,17 @@ export class ConvertibleCarModel {
 
       const strutDx = w.mountX - w.innerX;
       const strutDy = hubY - w.topY;
-      const strutLen = Math.max(0.24, Math.hypot(strutDx, strutDy));
+      const strutLen = Math.max(0.20, Math.hypot(strutDx, strutDy));
       w.strutPivot.rotation.z = Math.atan2(strutDx, -strutDy);
 
       const pistonStart = 0.16;
       const pistonLen = Math.max(0.08, strutLen - pistonStart);
       w.lowerPiston.scale.y = pistonLen;
       w.lowerPiston.position.y = -(pistonStart + pistonLen * 0.5);
-      w.springGroup.scale.y = THREE.MathUtils.clamp(strutLen / 0.52, 0.36, 1.85);
+      w.springGroup.scale.y = THREE.MathUtils.clamp(strutLen / 0.52, 0.36, 2.05);
 
       if (w.isFront) w.steerPivot.rotation.y = state.steerAngle;
-      w.spinGroup.rotation.x = this.wheelSpinAngle;
+      w.spinGroup.rotation.x = spinAngles ? spinAngles[i] : this.wheelSpinAngle;
     }
 
     this.steeringWheel.rotation.z = -state.steerAngle * 2.1;

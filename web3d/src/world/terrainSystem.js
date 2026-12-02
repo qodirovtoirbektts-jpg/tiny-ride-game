@@ -469,6 +469,94 @@ export class TerrainSystem {
     toxaSignMap.wrapS = THREE.ClampToEdgeWrapping;
     toxaSignMap.wrapT = THREE.ClampToEdgeWrapping;
 
+    // 8. 3D Gold Coin Engraving + Star Sparkle Glint + Realistic Jerrycan Texture
+    const coinMap = this._makeCanvasTex(256, 256, (ctx, w, h) => {
+      const g = ctx.createRadialGradient(w * 0.4, h * 0.38, 12, w * 0.5, h * 0.5, w * 0.5);
+      g.addColorStop(0, '#fff29c');
+      g.addColorStop(0.55, '#ffd23f');
+      g.addColorStop(1, '#c9880c');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = 'rgba(255, 248, 190, 0.7)';
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.arc(w * 0.5, h * 0.5, w * 0.41, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(156, 98, 6, 0.55)';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(w * 0.5, h * 0.5, w * 0.35, 0, Math.PI * 2);
+      ctx.stroke();
+    }, { srgb: true });
+
+    const coinBump = this._makeCanvasTex(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#808080';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 14;
+      ctx.beginPath();
+      ctx.arc(w * 0.5, h * 0.5, w * 0.40, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#dcdcdc';
+      ctx.beginPath();
+      ctx.arc(w * 0.5, h * 0.5, w * 0.16, 0, Math.PI * 2);
+      ctx.fill();
+    }, { srgb: false });
+
+    const jerryMap = this._makeCanvasTex(256, 256, (ctx, w, h) => {
+      const bg = ctx.createLinearGradient(0, 0, w, h);
+      bg.addColorStop(0, '#e53935');
+      bg.addColorStop(0.6, '#c62828');
+      bg.addColorStop(1, '#9c1717');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+
+      // Stamped metal seam & yellow fuel band
+      ctx.fillStyle = '#ffca28';
+      ctx.fillRect(0, h * 0.36, w, h * 0.24);
+      ctx.fillStyle = '#1d1f22';
+      ctx.font = 'bold 46px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('FUEL', w * 0.5, h * 0.48);
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(12, 12, w - 24, h - 24);
+    }, { srgb: true });
+
+    const jerryBump = this._makeCanvasTex(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#808080';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#e0e0e0';
+      ctx.lineWidth = 14;
+      ctx.strokeRect(18, 18, w - 36, h - 36);
+      ctx.beginPath();
+      ctx.moveTo(40, 40); ctx.lineTo(w - 40, h - 40);
+      ctx.moveTo(w - 40, 40); ctx.lineTo(40, h - 40);
+      ctx.stroke();
+    }, { srgb: false });
+
+    const glintMap = this._makeCanvasTex(128, 128, (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      const rad = ctx.createRadialGradient(w * 0.5, h * 0.5, 2, w * 0.5, h * 0.5, w * 0.48);
+      rad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+      rad.addColorStop(0.35, 'rgba(255, 240, 175, 0.45)');
+      rad.addColorStop(1, 'rgba(255, 220, 120, 0.0)');
+      ctx.fillStyle = rad;
+      ctx.fillRect(0, 0, w, h);
+      // 4-point star flare
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.beginPath();
+      ctx.ellipse(w * 0.5, h * 0.5, w * 0.44, 3.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(w * 0.5, h * 0.5, 3.5, h * 0.44, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }, { srgb: true });
+    glintMap.wrapS = THREE.ClampToEdgeWrapping;
+    glintMap.wrapT = THREE.ClampToEdgeWrapping;
+
     return {
       dirtMap, dirtBump, dirtRough,
       grassMap, grassRough,
@@ -477,6 +565,7 @@ export class TerrainSystem {
       sodaRedMap, sodaBlueMap,
       steelMap, steelBump, hazardMap,
       toxaSignMap,
+      coinMap, coinBump, jerryMap, jerryBump, glintMap,
     };
   }
 
@@ -610,8 +699,55 @@ export class TerrainSystem {
     treeTrunkMat.customProgramCacheKey = () => 'trunk-ao-v1';
 
     return {
-      coin: this._trackMat(new THREE.MeshStandardMaterial({ color: '#ffca28', metalness: 0.84, roughness: 0.18, emissive: '#ff9100', emissiveIntensity: 0.45 })),
-      fuel: this._trackMat(new THREE.MeshStandardMaterial({ color: '#e53935', metalness: 0.32, roughness: 0.35, emissive: '#b71c1c', emissiveIntensity: 0.22 })),
+      coin: this._trackMat(new THREE.MeshPhysicalMaterial({
+        map: t.coinMap,
+        bumpMap: t.coinBump,
+        bumpScale: 0.025,
+        color: '#ffd54f',
+        metalness: 0.92,
+        roughness: 0.16,
+        clearcoat: 0.65,
+        clearcoatRoughness: 0.14,
+        emissive: '#ff9800',
+        emissiveIntensity: 0.22,
+      })),
+      coinRim: this._trackMat(new THREE.MeshPhysicalMaterial({
+        color: '#ffca28',
+        metalness: 0.96,
+        roughness: 0.12,
+        clearcoat: 0.7,
+        emissive: '#ffa000',
+        emissiveIntensity: 0.32,
+      })),
+      coinGlint: this._trackMat(new THREE.MeshBasicMaterial({
+        map: t.glintMap,
+        color: '#fff3a0',
+        transparent: true,
+        opacity: 0.58,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })),
+      fuel: this._trackMat(new THREE.MeshStandardMaterial({
+        map: t.jerryMap,
+        bumpMap: t.jerryBump,
+        bumpScale: 0.03,
+        metalness: 0.24,
+        roughness: 0.34,
+        emissive: '#b71c1c',
+        emissiveIntensity: 0.18,
+      })),
+      fuelCap: this._trackMat(new THREE.MeshStandardMaterial({ color: '#ffca28', metalness: 0.35, roughness: 0.35 })),
+      fuelHandle: this._trackMat(new THREE.MeshStandardMaterial({ color: '#1e2228', metalness: 0.55, roughness: 0.45 })),
+      fuelGlow: this._trackMat(new THREE.MeshBasicMaterial({
+        map: t.glintMap,
+        color: '#ff7043',
+        transparent: true,
+        opacity: 0.52,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })),
       capGold: this._trackMat(new THREE.MeshStandardMaterial({ map: t.woodMap, bumpMap: t.woodBump, bumpScale: 0.02, color: '#ffd54f', roughness: 0.55 })),
       wood: this._trackMat(new THREE.MeshStandardMaterial({ map: t.woodMap, bumpMap: t.woodBump, bumpScale: 0.02, roughness: 0.65 })),
       woodDark: this._trackMat(new THREE.MeshStandardMaterial({ map: t.woodMap, bumpMap: t.woodBump, bumpScale: 0.02, color: '#7a5842', roughness: 0.72 })),
@@ -793,9 +929,25 @@ export class TerrainSystem {
     const boulder = makeRockGeo(0.55, 1, 19.3, 1.18, 0.92, 1.10);
     const looseStone = makeRockGeo(0.16, 0, 31.7, 1.15, 0.72, 1.05);
 
+    const coinDisc = new THREE.CylinderGeometry(0.42, 0.42, 0.08, 24);
+    coinDisc.rotateX(Math.PI * 0.5);
+    const coinRim = new THREE.TorusGeometry(0.43, 0.055, 10, 24);
+    const coinEmblem = new THREE.OctahedronGeometry(0.18, 0);
+    coinEmblem.scale(0.85, 1.15, 0.32);
+
     return {
-      coin: this._trackGeo(new THREE.CylinderGeometry(0.45, 0.45, 0.12, 16)),
-      fuel: this._trackGeo(new THREE.BoxGeometry(0.68, 0.84, 0.46)),
+      coinDisc: this._trackGeo(coinDisc),
+      coinRim: this._trackGeo(coinRim),
+      coinEmblem: this._trackGeo(coinEmblem),
+      pickupGlow: this._trackGeo(new THREE.PlaneGeometry(1.45, 1.45)),
+      jerryBody: this._trackGeo(new THREE.BoxGeometry(0.64, 0.76, 0.34)),
+      jerryRib: this._trackGeo(new THREE.BoxGeometry(0.46, 0.055, 0.37)),
+      jerryStripe: this._trackGeo(new THREE.BoxGeometry(0.66, 0.10, 0.36)),
+      jerryHandleBar: this._trackGeo(new THREE.BoxGeometry(0.32, 0.06, 0.08)),
+      jerryHandlePost: this._trackGeo(new THREE.BoxGeometry(0.06, 0.12, 0.08)),
+      jerryNeck: this._trackGeo(new THREE.CylinderGeometry(0.065, 0.075, 0.14, 12)),
+      jerryCap: this._trackGeo(new THREE.CylinderGeometry(0.078, 0.078, 0.06, 12)),
+      jerrySpout: this._trackGeo(new THREE.CylinderGeometry(0.025, 0.045, 0.18, 10)),
       can: this._trackGeo(new THREE.CylinderGeometry(1.15, 1.15, 3.7, 20)),
       canLid: this._trackGeo(new THREE.CylinderGeometry(1.06, 1.15, 0.16, 20)),
       canRimBottom: this._trackGeo(new THREE.CylinderGeometry(1.15, 1.06, 0.16, 20)),
@@ -1685,7 +1837,7 @@ export class TerrainSystem {
       }
     }
 
-    this.pickups = this.pickups.filter((p) => !p.collected && p.chunkIdx >= this.currentChunkIdx - 1);
+    this.pickups = this.pickups.filter((p) => (!p.collected || p.collecting) && p.chunkIdx >= this.currentChunkIdx - 1);
     this.overheads = this.overheads.filter((o) => o.chunkIdx >= this.currentChunkIdx - 1);
     this.obstacles = this.obstacles.filter((o) => o.chunkIdx >= this.currentChunkIdx - 1);
     this.wheelBumps = this.wheelBumps.filter((b) => b.chunkIdx >= this.currentChunkIdx - 1);
@@ -1707,7 +1859,7 @@ export class TerrainSystem {
     }
   }
 
-  animatePickups(timeSec) {
+  animatePickups(timeSec, dt = 0.016, carPos = null) {
     this.uTime.value = timeSec;
     if (this.cloudsGroup) {
       const clouds = this.cloudsGroup.children;
@@ -1717,10 +1869,37 @@ export class TerrainSystem {
         cloud.position.y = cloud.userData.baseY + Math.cos(timeSec * 0.22 + i * 1.3) * 0.45;
       }
     }
-    for (const p of this.pickups) {
+    const safeDt = Math.min(dt, 0.05);
+    for (let i = 0; i < this.pickups.length; i++) {
+      const p = this.pickups[i];
+      if (p.collecting) {
+        p.collectT = Math.min(1.0, p.collectT + safeDt / 0.28);
+        const t = p.collectT;
+        const ease = 1 - Math.pow(1 - t, 2);
+        const tx = carPos ? carPos.x : p.startX;
+        const ty = carPos ? carPos.y + 0.65 : p.startY + 1.0;
+        const tz = carPos ? carPos.z : p.startZ;
+        p.mesh.position.set(
+          p.startX + (tx - p.startX) * ease,
+          p.startY + (ty - p.startY) * ease + Math.sin(t * Math.PI) * 0.95,
+          p.startZ + (tz - p.startZ) * ease
+        );
+        p.mesh.rotation.y += safeDt * 18.0;
+        const sc = Math.max(0.06, 1.0 - t * 0.92);
+        p.mesh.scale.set(sc, sc, sc);
+        if (t >= 1.0) {
+          p.collecting = false;
+          p.mesh.visible = false;
+        }
+        continue;
+      }
       if (p.collected) continue;
-      p.mesh.rotation.y = timeSec * (p.type === 'coin' ? 2.8 : 1.6);
+      p.mesh.rotation.y = timeSec * (p.type === 'coin' ? 2.9 : 1.7);
       p.mesh.position.y = p.baseY + Math.sin(timeSec * 3.5 + p.z) * 0.14;
+      if (p.glow) {
+        const pulse = 0.88 + Math.sin(timeSec * 5.2 + p.z) * 0.18;
+        p.glow.scale.set(pulse, pulse, 1);
+      }
     }
   }
 
@@ -1944,33 +2123,115 @@ export class TerrainSystem {
     }
   }
 
+  _createCoinMesh() {
+    const g = this._sharedGeos;
+    const m = this._sharedMats;
+    const group = new THREE.Group();
+
+    const disc = new THREE.Mesh(g.coinDisc, m.coin);
+    disc.castShadow = true;
+    const rim = new THREE.Mesh(g.coinRim, m.coinRim);
+    rim.castShadow = true;
+    const emblem = new THREE.Mesh(g.coinEmblem, m.coinRim);
+    const glow = new THREE.Mesh(g.pickupGlow, m.coinGlint);
+    glow.position.set(0, 0, 0.02);
+
+    group.add(disc, rim, emblem, glow);
+    return { group, glow };
+  }
+
+  _createFuelCanMesh() {
+    const g = this._sharedGeos;
+    const m = this._sharedMats;
+    const group = new THREE.Group();
+
+    const body = new THREE.Mesh(g.jerryBody, m.fuel);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    const stripe = new THREE.Mesh(g.jerryStripe, m.fuelCap);
+    const ribA = new THREE.Mesh(g.jerryRib, m.fuel);
+    ribA.rotation.z = 0.62;
+    const ribB = new THREE.Mesh(g.jerryRib, m.fuel);
+    ribB.rotation.z = -0.62;
+
+    // Top carry handle arch
+    const handleBar = new THREE.Mesh(g.jerryHandleBar, m.fuelHandle);
+    handleBar.position.set(-0.08, 0.45, 0);
+    const postL = new THREE.Mesh(g.jerryHandlePost, m.fuelHandle);
+    postL.position.set(-0.21, 0.40, 0);
+    const postR = new THREE.Mesh(g.jerryHandlePost, m.fuelHandle);
+    postR.position.set(0.05, 0.40, 0);
+
+    // Fill neck, yellow screw cap & nozzle spout
+    const neck = new THREE.Mesh(g.jerryNeck, m.fuel);
+    neck.position.set(0.19, 0.41, 0);
+    neck.rotation.z = -0.32;
+    const cap = new THREE.Mesh(g.jerryCap, m.fuelCap);
+    cap.position.set(0.22, 0.48, 0);
+    cap.rotation.z = -0.32;
+    const spout = new THREE.Mesh(g.jerrySpout, m.fuelCap);
+    spout.position.set(0.26, 0.56, 0);
+    spout.rotation.z = -0.52;
+
+    const glow = new THREE.Mesh(g.pickupGlow, m.fuelGlow);
+    glow.scale.set(1.25, 1.25, 1);
+
+    group.add(body, stripe, ribA, ribB, handleBar, postL, postR, neck, cap, spout, glow);
+    return { group, glow };
+  }
+
   _populatePickupsAndArches(group, startZ, endZ, chunkIdx, biome) {
-    // Curved coin arc across lateral road lanes
+    // Curved 3D gold coin arc across lateral road lanes
     const arcBaseZ = startZ + 22 + (chunkIdx % 2) * 14;
     for (let i = 0; i < 5; i++) {
       const z = arcBaseZ + i * 3.4;
       if (z < 18) continue;
       const lat = Math.sin(chunkIdx * 1.9 + i * 0.45) * (ROAD_HALF_WIDTH * 0.55);
       const x = this.sampleRoadCenterX(z) + lat;
-      const y = this.sampleHeight(x, z) + 0.85 + (i === 2 ? 0.5 : 0);
-      const coin = new THREE.Mesh(this._sharedGeos.coin, this._sharedMats.coin);
-      coin.rotation.z = Math.PI * 0.5;
+      const y = this.sampleHeight(x, z) + 0.90 + (i === 2 ? 0.5 : 0);
+      const { group: coin, glow } = this._createCoinMesh();
       coin.position.set(x, y, z);
-      coin.castShadow = true;
       group.add(coin);
-      this.pickups.push({ type: 'coin', mesh: coin, baseY: y, x, z, chunkIdx, collected: false });
+      this.pickups.push({
+        type: 'coin',
+        mesh: coin,
+        glow,
+        baseY: y,
+        x,
+        z,
+        chunkIdx,
+        collected: false,
+        collecting: false,
+        collectT: 0,
+        startX: x,
+        startY: y,
+        startZ: z,
+      });
     }
 
-    // Fuel jerrycan at configured FUEL_CAN_INTERVAL_METERS intervals
+    // Realistic 3D Fuel Jerrycan at configured FUEL_CAN_INTERVAL_METERS intervals
     while (this.nextFuelZ >= startZ && this.nextFuelZ < endZ) {
       const fz = this.nextFuelZ;
       const fx = this.sampleRoadCenterX(fz);
-      const fy = this.sampleHeight(fx, fz) + 0.95;
-      const can = new THREE.Mesh(this._sharedGeos.fuel, this._sharedMats.fuel);
+      const fy = this.sampleHeight(fx, fz) + 1.0;
+      const { group: can, glow } = this._createFuelCanMesh();
       can.position.set(fx, fy, fz);
-      can.castShadow = true;
       group.add(can);
-      this.pickups.push({ type: 'fuel', mesh: can, baseY: fy, x: fx, z: fz, chunkIdx, collected: false });
+      this.pickups.push({
+        type: 'fuel',
+        mesh: can,
+        glow,
+        baseY: fy,
+        x: fx,
+        z: fz,
+        chunkIdx,
+        collected: false,
+        collecting: false,
+        collectT: 0,
+        startX: fx,
+        startY: fy,
+        startZ: fz,
+      });
       this.nextFuelZ += FUEL_CAN_INTERVAL_METERS;
     }
 
