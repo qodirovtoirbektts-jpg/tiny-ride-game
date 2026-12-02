@@ -5,6 +5,7 @@ import {
   getBiomeAtDistance,
   getEffectiveStats,
 } from '../config/catalog.js';
+import { TUNNEL_CEILING_HEIGHT, TUNNEL_CURB_WIDTH } from '../world/tunnelSchedule.js';
 
 const FIXED_DT = 1 / 120;
 const GRAVITY = 20.5;
@@ -560,17 +561,36 @@ export class VehiclePhysics {
       this.vel.z = Math.max(0, this.vel.z);
     }
 
-    // Soft off-road terrain berm keeps car inside track shoulder zone
+    // Inside tunnel: solid concrete jersey wall & ceiling collisions; outside: soft track berm
     const roadX = terrain.sampleRoadCenterX(this.pos.z);
     const latOffset = this.pos.x - roadX;
-    if (Math.abs(latOffset) > 13.5) {
+    const tunState = terrain.getTunnelState ? terrain.getTunnelState(this.pos.z) : null;
+    if (tunState?.inside) {
+      const wallMaxLat = TUNNEL_CURB_WIDTH - Math.max(s.chassisWidth, s.trackWidth) * 0.48;
+      if (Math.abs(latOffset) > wallMaxLat) {
+        const sign = Math.sign(latOffset);
+        const latHit = Math.abs(this.vel.x);
+        this.pos.x = roadX + sign * wallMaxLat;
+        if (this.vel.x * sign > 0) {
+          this.vel.x = -this.vel.x * 0.36;
+          this.vel.z *= Math.max(0.75, 1 - dt * 1.8);
+          this.yawRate = THREE.MathUtils.lerp(this.yawRate, -sign * 0.55, 0.45);
+          this.rollVel += sign * Math.min(2.2, latHit * 0.35);
+          if (latHit > 2.4 && this._impactCooldown <= 0) {
+            this._impactCooldown = 0.22;
+            if (callbacks.onImpact) callbacks.onImpact(latHit);
+          }
+        }
+        this.yaw = THREE.MathUtils.lerp(this.yaw, -sign * 0.14, dt * 8);
+      }
+    } else if (Math.abs(latOffset) > 13.5) {
       const sign = Math.sign(latOffset);
       this.pos.x = roadX + sign * 13.5;
       this.vel.x = -sign * Math.abs(this.vel.x) * 0.35;
       this.yaw = THREE.MathUtils.lerp(this.yaw, -sign * 0.25, dt * 8);
     }
 
-    // Continuous-CD floor clamp: chassis pan never tunnels beneath ground
+    // Continuous-CD floor clamp: chassis pan never tunnels beneath ground (plus tunnel roof clamp)
     const centerGroundY = terrain.sampleHeight(this.pos.x, this.pos.z);
     const minPanY = centerGroundY + 0.28;
     if (this.pos.y < minPanY) {
@@ -578,6 +598,13 @@ export class VehiclePhysics {
       this.pos.y = minPanY;
       this.vel.y = Math.max(0, -this.vel.y * 0.14);
       if (impact > 11.5) this.pitchVel *= 0.6;
+    }
+    if (tunState?.inside) {
+      const maxCeilY = centerGroundY + TUNNEL_CEILING_HEIGHT - 1.15;
+      if (this.pos.y > maxCeilY) {
+        this.pos.y = maxCeilY;
+        this.vel.y = Math.min(0, -this.vel.y * 0.25);
+      }
     }
 
     // Recompute basis after position/angle integration

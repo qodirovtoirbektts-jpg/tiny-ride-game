@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CAMERA_MODES } from '../config/catalog.js';
+import { TUNNEL_CEILING_HEIGHT, TUNNEL_PORTAL_CLEARANCE } from '../world/tunnelSchedule.js';
 
 /**
  * Multi-Camera Controller supporting seamless live switching (`CAM` button or `C` key):
@@ -52,13 +53,13 @@ export class CameraController {
     this.shakeTime = Math.max(this.shakeTime, duration);
   }
 
-  snapImmediate(physics, model) {
+  snapImmediate(physics, model, terrain = null) {
     this._crashZoom = physics.isDriverDead ? 1 : 0;
     if (model && model.driver) {
       this._lastDriver = model.driver;
       model.driver.setHelmetVisible(this.mode !== 1);
     }
-    this._updateTargetVectors(physics, model);
+    this._updateTargetVectors(physics, model, terrain);
     if (this.mode === 1 && model && model.driver) {
       this.camera.position.copy(this._eyePos);
       this.camera.quaternion.copy(this._eyeQuat);
@@ -70,7 +71,7 @@ export class CameraController {
     }
   }
 
-  _updateTargetVectors(physics, model) {
+  _updateTargetVectors(physics, model, terrain = null) {
     this._euler.set(physics.pitch, physics.yaw, physics.roll, 'YXZ');
     this._quat.setFromEuler(this._euler);
     this._fwd.set(0, 0, 1).applyQuaternion(this._quat).normalize();
@@ -78,17 +79,19 @@ export class CameraController {
     this._up.set(0, 1, 0).applyQuaternion(this._quat).normalize();
 
     const speedRatio = Math.min(1.0, Math.abs(physics.forwardSpeed) / 36.0);
+    const tunState = terrain?.getTunnelState ? terrain.getTunnelState(physics.pos.z) : null;
+    const tunBlend = tunState ? Math.max(tunState.darkness, tunState.roadMask * 0.85) : 0;
 
     if (this.mode === 0) {
-      // Mode 0: Steep Elevated Centered Rear-Top Chase looking down over driver, steering wheel & road ahead
-      const baseBack = 4.55 + speedRatio * 0.60 + Math.min(1.4, physics.airtime * 0.85);
-      const baseHeight = 3.15 + speedRatio * 0.30 + Math.min(0.95, physics.airtime * 0.65);
+      // Mode 0: Steep Elevated Centered Rear-Top Chase (ducks smoothly inside mountain tunnels)
+      const baseBack = THREE.MathUtils.lerp(4.55 + speedRatio * 0.60 + Math.min(1.4, physics.airtime * 0.85), 4.15, tunBlend);
+      const baseHeight = THREE.MathUtils.lerp(3.15 + speedRatio * 0.30 + Math.min(0.95, physics.airtime * 0.65), 2.28, tunBlend);
       const baseSide = 0.0;
 
       const backDist = THREE.MathUtils.lerp(baseBack, 3.0, this._crashZoom);
       const heightOff = THREE.MathUtils.lerp(baseHeight, 1.75, this._crashZoom);
       const sideAngleOffset = THREE.MathUtils.lerp(baseSide, 1.4, this._crashZoom);
-      const lookFwd = THREE.MathUtils.lerp(3.2, 0.35, this._crashZoom);
+      const lookFwd = THREE.MathUtils.lerp(THREE.MathUtils.lerp(3.2, 4.8, tunBlend), 0.35, this._crashZoom);
       const lookY = THREE.MathUtils.lerp(0.35, 0.92, this._crashZoom);
 
       this._desiredPos.copy(physics.pos)
@@ -144,7 +147,7 @@ export class CameraController {
       model.driver.setHelmetVisible(this.mode !== 1);
     }
 
-    this._updateTargetVectors(physics, model);
+    this._updateTargetVectors(physics, model, terrain);
 
     // Dynamic FOV rush on acceleration & nitro
     const targetFov = this.mode === 1 ? 78 : (66 + Math.min(10, Math.abs(physics.forwardSpeed) * 0.26));
@@ -166,10 +169,17 @@ export class CameraController {
       this.smoothPos.y = THREE.MathUtils.lerp(this.smoothPos.y, this._desiredPos.y, yFollowAmt);
       this.smoothLook.lerp(this._desiredLook, lerpAmt);
 
-      // Keep external cameras safely above terrain surface
+      // Keep external cameras safely above terrain surface and inside tunnel vault clearance
       if (terrain) {
         const minCamY = terrain.sampleHeight(this.smoothPos.x, this.smoothPos.z) + 1.15;
         if (this.smoothPos.y < minCamY) this.smoothPos.y = minCamY;
+        const camTun = terrain.getTunnelState ? terrain.getTunnelState(this.smoothPos.z) : null;
+        if (camTun && (camTun.inside || camTun.roadMask > 0.35)) {
+          const cx = terrain.sampleRoadCenterX(this.smoothPos.z);
+          const roadY = terrain.sampleHeight(cx, this.smoothPos.z);
+          const ceilingCap = roadY + Math.min(TUNNEL_CEILING_HEIGHT - 1.25, TUNNEL_PORTAL_CLEARANCE - 0.75);
+          if (this.smoothPos.y > ceilingCap) this.smoothPos.y = ceilingCap;
+        }
       }
 
       this.camera.position.copy(this.smoothPos);

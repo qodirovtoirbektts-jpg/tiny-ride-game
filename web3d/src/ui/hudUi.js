@@ -43,6 +43,7 @@ export class HudUi {
       brake: false,
       steerLeft: false,
       steerRight: false,
+      horn: false,
     };
 
     this._keyState = {
@@ -50,6 +51,7 @@ export class HudUi {
       brake: false,
       steerLeft: false,
       steerRight: false,
+      horn: false,
     };
     this._touchPointers = new Map(); // pointerId -> action name
     this._hudEls = null;
@@ -75,6 +77,12 @@ export class HudUi {
       } else if (code === 'ArrowRight' || code === 'KeyD') {
         this._keyState.steerRight = true;
         this._syncInput();
+      } else if (code === 'KeyH') {
+        webAudio.unlock();
+        if (!this._keyState.horn) {
+          this._keyState.horn = true;
+          this._syncInput();
+        }
       } else if (code === 'KeyC' && !e.repeat) {
         if (this.cb.onCycleCamera) this.cb.onCycleCamera();
       } else if ((code === 'Escape' || code === 'KeyP') && !e.repeat) {
@@ -98,6 +106,9 @@ export class HudUi {
       } else if (code === 'ArrowRight' || code === 'KeyD') {
         this._keyState.steerRight = false;
         this._syncInput();
+      } else if (code === 'KeyH') {
+        this._keyState.horn = false;
+        this._syncInput();
       }
     });
 
@@ -106,26 +117,36 @@ export class HudUi {
       this._keyState.brake = false;
       this._keyState.steerLeft = false;
       this._keyState.steerRight = false;
+      this._keyState.horn = false;
       this._touchPointers.clear();
       this._syncInput();
     });
   }
 
   _syncInput() {
-    const activeTouch = { gas: false, brake: false, steerLeft: false, steerRight: false };
+    const activeTouch = { gas: false, brake: false, steerLeft: false, steerRight: false, horn: false };
     for (const action of this._touchPointers.values()) {
       activeTouch[action] = true;
     }
+    const prevHorn = this.input.horn;
     this.input.gas = this._keyState.gas || activeTouch.gas;
     this.input.brake = this._keyState.brake || activeTouch.brake;
     this.input.steerLeft = this._keyState.steerLeft || activeTouch.steerLeft;
     this.input.steerRight = this._keyState.steerRight || activeTouch.steerRight;
+    this.input.horn = this._keyState.horn || activeTouch.horn;
+
+    if (this.input.horn && !prevHorn) {
+      webAudio.startHorn();
+    } else if (!this.input.horn && prevHorn) {
+      webAudio.stopHorn();
+    }
 
     if (this._hudEls) {
       this._hudEls.btnGas?.classList.toggle('active', this.input.gas);
       this._hudEls.btnBrake?.classList.toggle('active', this.input.brake);
       this._hudEls.btnLeft?.classList.toggle('active', this.input.steerLeft);
       this._hudEls.btnRight?.classList.toggle('active', this.input.steerRight);
+      this._hudEls.btnHorn?.classList.toggle('active', this.input.horn);
     }
   }
 
@@ -134,6 +155,7 @@ export class HudUi {
     this._keyState.brake = false;
     this._keyState.steerLeft = false;
     this._keyState.steerRight = false;
+    this._keyState.horn = false;
     this._touchPointers.clear();
     this._syncInput();
   }
@@ -300,6 +322,7 @@ export class HudUi {
         <div class="panel hud-pill" style="align-items:center;">
           <div style="display:flex;align-items:center;gap:8px;width:100%;justify-content:space-between;">
             <span style="font-size:12px;font-weight:800;color:#cfd8dc;">⛽ FUEL</span>
+            <span id="hud-tunnel-badge" style="font-size:11px;font-weight:900;color:#ffca28;display:none;"></span>
             <span id="hud-nitro" style="font-size:11px;font-weight:900;color:#00e5ff;display:none;">⚡ NITRO!</span>
           </div>
           <div class="fuel-track"><div id="hud-fuel-bar" class="fuel-fill"></div></div>
@@ -321,6 +344,7 @@ export class HudUi {
         <div class="steer-cluster">
           <button id="btn-left" class="btn btn-slate steer-btn interactive">◀</button>
           <button id="btn-right" class="btn btn-slate steer-btn interactive">▶</button>
+          <button id="btn-horn" class="btn btn-gold horn-btn interactive">📣 HORN<br><span style="font-size:10px;opacity:0.85;">[H]</span></button>
         </div>
         <div class="pedal-cluster">
           <button id="btn-brake" class="btn btn-red pedal-btn interactive">BRAKE<br><span style="font-size:11px;opacity:0.85;">[S / ▼]</span></button>
@@ -337,6 +361,7 @@ export class HudUi {
       score: this.root.querySelector('#hud-score'),
       flips: this.root.querySelector('#hud-flips'),
       fuelBar: this.root.querySelector('#hud-fuel-bar'),
+      tunnelBadge: this.root.querySelector('#hud-tunnel-badge'),
       nitro: this.root.querySelector('#hud-nitro'),
       btnCam: this.root.querySelector('#btn-cam'),
       btnPause: this.root.querySelector('#btn-pause'),
@@ -345,6 +370,7 @@ export class HudUi {
       btnNudge: this.root.querySelector('#btn-nudge'),
       btnLeft: this.root.querySelector('#btn-left'),
       btnRight: this.root.querySelector('#btn-right'),
+      btnHorn: this.root.querySelector('#btn-horn'),
       btnBrake: this.root.querySelector('#btn-brake'),
       btnGas: this.root.querySelector('#btn-gas'),
     };
@@ -369,6 +395,7 @@ export class HudUi {
 
     bindTouch(this._hudEls.btnLeft, 'steerLeft');
     bindTouch(this._hudEls.btnRight, 'steerRight');
+    bindTouch(this._hudEls.btnHorn, 'horn');
     bindTouch(this._hudEls.btnBrake, 'brake');
     bindTouch(this._hudEls.btnGas, 'gas');
 
@@ -412,7 +439,7 @@ export class HudUi {
     this._toastTimer = duration;
   }
 
-  updateHud(dt, physics, biome, runCoins) {
+  updateHud(dt, physics, biome, runCoins, tunnelState = null) {
     if (!this._hudEls) return;
     const h = this._hudEls;
     h.dist.textContent = `${fmtNum(physics.distanceMeters)} m`;
@@ -421,6 +448,17 @@ export class HudUi {
     h.biome.textContent = biome.name;
     h.score.textContent = `Score: ${fmtNum(physics.score)}`;
     h.flips.textContent = `Flips: ${physics.flips}`;
+    if (h.tunnelBadge) {
+      if (tunnelState?.inside) {
+        h.tunnelBadge.style.display = 'inline';
+        h.tunnelBadge.textContent = `🚇 ${Math.round(tunnelState.covered)}/${tunnelState.length}m 🔦`;
+      } else if (tunnelState?.headlightsOn) {
+        h.tunnelBadge.style.display = 'inline';
+        h.tunnelBadge.textContent = '🔦 LIGHTS ON';
+      } else {
+        h.tunnelBadge.style.display = 'none';
+      }
+    }
 
     const fuelRatio = Math.max(0, Math.min(1, physics.fuelSeconds / Math.max(1, physics.maxFuelSeconds)));
     const rate = fuelRatio > this._displayFuelRatio ? 8.5 : 18.0;

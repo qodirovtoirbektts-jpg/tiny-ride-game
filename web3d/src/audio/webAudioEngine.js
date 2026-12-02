@@ -11,9 +11,15 @@ class WebAudioEngine {
     this.engineGain = null;
     this.tireFilter = null;
     this.tireGain = null;
+    this.concreteTireFilter = null;
+    this.concreteTireGain = null;
     this.brakeFilter = null;
     this.brakeGain = null;
     this.windGain = null;
+    this.tunnelWindGain = null;
+    this.tunnelWetGain = null;
+    this.hornGain = null;
+    this.hornActive = false;
     this.musicGain = null;
     this.noiseBuffer = null;
     this.engineActive = false;
@@ -74,6 +80,29 @@ class WebAudioEngine {
     this.engineFilter.type = 'lowpass';
     this.engineFilter.frequency.value = 260;
 
+    // Tunnel reverberant feedback delay bus (activated dynamically inside tunnels)
+    this.tunnelWetGain = ctx.createGain();
+    this.tunnelWetGain.gain.value = 0;
+    const delayA = ctx.createDelay(0.6);
+    delayA.delayTime.value = 0.115;
+    const delayB = ctx.createDelay(0.6);
+    delayB.delayTime.value = 0.235;
+    const fbFilter = ctx.createBiquadFilter();
+    fbFilter.type = 'lowpass';
+    fbFilter.frequency.value = 1850;
+    const fbGain = ctx.createGain();
+    fbGain.gain.value = 0.44;
+    const wetMix = ctx.createGain();
+    wetMix.gain.value = 0.65;
+    this.tunnelWetGain.connect(delayA);
+    delayA.connect(fbFilter);
+    fbFilter.connect(fbGain);
+    fbGain.connect(delayA);
+    delayA.connect(wetMix);
+    delayA.connect(delayB);
+    delayB.connect(wetMix);
+    wetMix.connect(ctx.destination);
+
     this.engineGain = ctx.createGain();
     this.engineGain.gain.value = 0.0;
 
@@ -83,6 +112,7 @@ class WebAudioEngine {
     harmGain.connect(this.engineFilter);
     this.engineFilter.connect(this.engineGain);
     this.engineGain.connect(ctx.destination);
+    this.engineGain.connect(this.tunnelWetGain);
     this.engineOsc.start();
     this.engineSub.start();
     this.engineHarm.start();
@@ -102,6 +132,22 @@ class WebAudioEngine {
     this.tireGain.connect(ctx.destination);
     tireSrc.start();
 
+    // Concrete/asphalt tunnel tire resonance loop
+    const concSrc = ctx.createBufferSource();
+    concSrc.buffer = this.noiseBuffer;
+    concSrc.loop = true;
+    this.concreteTireFilter = ctx.createBiquadFilter();
+    this.concreteTireFilter.type = 'bandpass';
+    this.concreteTireFilter.frequency.value = 720;
+    this.concreteTireFilter.Q.value = 1.45;
+    this.concreteTireGain = ctx.createGain();
+    this.concreteTireGain.gain.value = 0;
+    concSrc.connect(this.concreteTireFilter);
+    this.concreteTireFilter.connect(this.concreteTireGain);
+    this.concreteTireGain.connect(ctx.destination);
+    this.concreteTireGain.connect(this.tunnelWetGain);
+    concSrc.start();
+
     // Brake / tire skid scrub loop
     const brakeSrc = ctx.createBufferSource();
     brakeSrc.buffer = this.noiseBuffer;
@@ -115,6 +161,7 @@ class WebAudioEngine {
     brakeSrc.connect(this.brakeFilter);
     this.brakeFilter.connect(this.brakeGain);
     this.brakeGain.connect(ctx.destination);
+    this.brakeGain.connect(this.tunnelWetGain);
     brakeSrc.start();
 
     const windSrc = ctx.createBufferSource();
@@ -130,6 +177,41 @@ class WebAudioEngine {
     windFilter.connect(this.windGain);
     this.windGain.connect(ctx.destination);
     windSrc.start();
+
+    // Subtle cavern ventilation / draft rumble inside tunnels
+    const tWindSrc = ctx.createBufferSource();
+    tWindSrc.buffer = this.noiseBuffer;
+    tWindSrc.loop = true;
+    const tWindFilter = ctx.createBiquadFilter();
+    tWindFilter.type = 'lowpass';
+    tWindFilter.frequency.value = 230;
+    this.tunnelWindGain = ctx.createGain();
+    this.tunnelWindGain.gain.value = 0;
+    tWindSrc.connect(tWindFilter);
+    tWindFilter.connect(this.tunnelWindGain);
+    this.tunnelWindGain.connect(ctx.destination);
+    tWindSrc.start();
+
+    // Dual-tone brassy automotive horn oscillators (hold-to-honk, routed through tunnel echo too)
+    const hornOscA = ctx.createOscillator();
+    hornOscA.type = 'sawtooth';
+    hornOscA.frequency.value = 392.0; // G4
+    const hornOscB = ctx.createOscillator();
+    hornOscB.type = 'sawtooth';
+    hornOscB.frequency.value = 493.88; // B4
+    const hornFilter = ctx.createBiquadFilter();
+    hornFilter.type = 'lowpass';
+    hornFilter.frequency.value = 1750;
+    hornFilter.Q.value = 1.6;
+    this.hornGain = ctx.createGain();
+    this.hornGain.gain.value = 0;
+    hornOscA.connect(hornFilter);
+    hornOscB.connect(hornFilter);
+    hornFilter.connect(this.hornGain);
+    this.hornGain.connect(ctx.destination);
+    this.hornGain.connect(this.tunnelWetGain);
+    hornOscA.start();
+    hornOscB.start();
 
     this.musicGain = ctx.createGain();
     this.musicGain.gain.value = 0;
@@ -234,27 +316,52 @@ class WebAudioEngine {
 
   setEngineActive(active) {
     this.engineActive = active;
+    if (!active) this.stopHorn();
     if (!this.engineGain || !this.ctx) return;
     if (!active || !this._canSfx()) {
       const now = this.ctx.currentTime;
       this.engineGain.gain.setTargetAtTime(0, now, 0.05);
       if (this.windGain) this.windGain.gain.setTargetAtTime(0, now, 0.08);
       if (this.tireGain) this.tireGain.gain.setTargetAtTime(0, now, 0.06);
+      if (this.concreteTireGain) this.concreteTireGain.gain.setTargetAtTime(0, now, 0.06);
+      if (this.tunnelWindGain) this.tunnelWindGain.gain.setTargetAtTime(0, now, 0.08);
+      if (this.tunnelWetGain) this.tunnelWetGain.gain.setTargetAtTime(0, now, 0.12);
       if (this.brakeGain) this.brakeGain.gain.setTargetAtTime(0, now, 0.05);
     }
   }
 
-  updateEngine(speedRatio, gasActive, windIntensity, groundedRatio = 1, brakeIntensity = 0, engineAlive = true) {
+  startHorn() {
+    this.hornActive = true;
+    if (!this._canSfx() || !this.hornGain) return;
+    const now = this.ctx.currentTime;
+    this.hornGain.gain.setTargetAtTime(0.18, now, 0.015);
+  }
+
+  stopHorn() {
+    this.hornActive = false;
+    if (!this.ctx || !this.hornGain) return;
+    const now = this.ctx.currentTime;
+    this.hornGain.gain.setTargetAtTime(0, now, 0.025);
+  }
+
+  updateEngine(speedRatio, gasActive, windIntensity, groundedRatio = 1, brakeIntensity = 0, engineAlive = true, tunnelAcoustics = 0) {
     if (!this.ctx || !this.engineGain) return;
     const now = this.ctx.currentTime;
     if (!this.engineActive || !this._canSfx()) {
       this.engineGain.gain.setTargetAtTime(0, now, 0.05);
       this.windGain.gain.setTargetAtTime(0, now, 0.08);
       if (this.tireGain) this.tireGain.gain.setTargetAtTime(0, now, 0.06);
+      if (this.concreteTireGain) this.concreteTireGain.gain.setTargetAtTime(0, now, 0.06);
+      if (this.tunnelWindGain) this.tunnelWindGain.gain.setTargetAtTime(0, now, 0.08);
+      if (this.tunnelWetGain) this.tunnelWetGain.gain.setTargetAtTime(0, now, 0.12);
       if (this.brakeGain) this.brakeGain.gain.setTargetAtTime(0, now, 0.05);
       return;
     }
     const r = Math.max(0, Math.min(1, speedRatio));
+    const tun = Math.max(0, Math.min(1, tunnelAcoustics));
+    if (this.tunnelWetGain) {
+      this.tunnelWetGain.gain.setTargetAtTime(tun * 0.56, now, 0.12);
+    }
     if (engineAlive) {
       const baseFreq = 48 + r * 125 + (gasActive ? 18 : 0);
       this.engineOsc.frequency.setTargetAtTime(baseFreq, now, 0.04);
@@ -269,14 +376,21 @@ class WebAudioEngine {
     const gnd = Math.max(0, Math.min(1, groundedRatio));
     if (this.tireGain && this.tireFilter) {
       this.tireFilter.frequency.setTargetAtTime(240 + r * 420, now, 0.06);
-      this.tireGain.gain.setTargetAtTime(gnd * Math.min(0.085, r * 0.095), now, 0.06);
+      this.tireGain.gain.setTargetAtTime((1 - tun * 0.72) * gnd * Math.min(0.085, r * 0.095), now, 0.06);
+    }
+    if (this.concreteTireGain && this.concreteTireFilter) {
+      this.concreteTireFilter.frequency.setTargetAtTime(560 + r * 680, now, 0.06);
+      this.concreteTireGain.gain.setTargetAtTime(tun * gnd * Math.min(0.095, r * 0.105), now, 0.06);
     }
     if (this.brakeGain && this.brakeFilter) {
       const brk = Math.max(0, Math.min(1, brakeIntensity)) * gnd;
       this.brakeFilter.frequency.setTargetAtTime(980 + r * 520, now, 0.05);
       this.brakeGain.gain.setTargetAtTime(brk * 0.075, now, 0.04);
     }
-    this.windGain.gain.setTargetAtTime(Math.max(0, Math.min(1, windIntensity)) * 0.09, now, 0.08);
+    if (this.tunnelWindGain) {
+      this.tunnelWindGain.gain.setTargetAtTime(tun * (0.025 + r * 0.055), now, 0.10);
+    }
+    this.windGain.gain.setTargetAtTime((1 - tun * 0.6) * Math.max(0, Math.min(1, windIntensity)) * 0.09, now, 0.08);
   }
 
   playEngineStop() {

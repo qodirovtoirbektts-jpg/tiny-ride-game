@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { CHUNK_LENGTH_METERS, FUEL_CAN_INTERVAL_METERS, getBiomeAtDistance } from '../config/catalog.js';
+import { TunnelSystem } from './tunnelSystem.js';
+import { TUNNEL_CURB_WIDTH, getTunnelAtZ, getTunnelState } from './tunnelSchedule.js';
 
 const ROAD_HALF_WIDTH = 5.4;
 const SHOULDER_HALF_WIDTH = 22.0;
@@ -75,6 +77,7 @@ export class TerrainSystem {
     this._proceduralTexs = this._createProceduralTextures();
     this._sharedMats = this._createMaterials();
     this._sharedGeos = this._createSharedGeos();
+    this.tunnelSystem = new TunnelSystem(this.scene);
     this._biomeTerrainMats = this._createBiomeTerrainMaterials();
     this._foliagePool = [];
     this._mountainMaterials = [];
@@ -819,33 +822,52 @@ export class TerrainSystem {
       mat.onBeforeCompile = (shader) => {
         shader.uniforms.uGrassMap = { value: t.grassMap };
         shader.uniforms.uGrassRough = { value: t.grassRough };
+        shader.uniforms.uTunnelRoadMap = { value: this.tunnelSystem.roadMap };
+        shader.uniforms.uTunnelRoadRough = { value: this.tunnelSystem.roadRough };
         shader.uniforms.uRoadTint = { value: new THREE.Color(cfg.roadTint) };
         shader.uniforms.uShoulderTint = { value: new THREE.Color(cfg.shoulderTint) };
 
         shader.vertexShader = shader.vertexShader
-          .replace('#include <common>', '#include <common>\nattribute float aRoadMask;\nvarying float vRoadMask;')
-          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoadMask = aRoadMask;');
+          .replace(
+            '#include <common>',
+            '#include <common>\nattribute float aRoadMask;\nattribute float aTunnelMask;\nattribute vec2 aTunnelUv;\nvarying float vRoadMask;\nvarying float vTunnelMask;\nvarying vec2 vTunnelUv;'
+          )
+          .replace(
+            '#include <begin_vertex>',
+            '#include <begin_vertex>\nvRoadMask = aRoadMask;\nvTunnelMask = aTunnelMask;\nvTunnelUv = aTunnelUv;'
+          );
 
         shader.fragmentShader = shader.fragmentShader
           .replace(
             '#include <common>',
-            '#include <common>\nuniform sampler2D uGrassMap;\nuniform sampler2D uGrassRough;\nuniform vec3 uRoadTint;\nuniform vec3 uShoulderTint;\nvarying float vRoadMask;'
+            '#include <common>\nuniform sampler2D uGrassMap;\nuniform sampler2D uGrassRough;\nuniform sampler2D uTunnelRoadMap;\nuniform sampler2D uTunnelRoadRough;\nuniform vec3 uRoadTint;\nuniform vec3 uShoulderTint;\nvarying float vRoadMask;\nvarying float vTunnelMask;\nvarying vec2 vTunnelUv;'
           )
           .replace(
-            'diffuseColor *= sampledDiffuseColor;',
-            `vec4 grassSample = texture2D( uGrassMap, vMapUv * 1.45 );
-            vec3 roadCol = sampledDiffuseColor.rgb * uRoadTint;
-            vec3 shoulderCol = grassSample.rgb * uShoulderTint;
-            float organicMask = smoothstep(0.06, 0.94, vRoadMask + (grassSample.g - 0.5) * 0.18);
-            diffuseColor.rgb *= mix(shoulderCol, roadCol, organicMask);`
+            '#include <map_fragment>',
+            `#ifdef USE_MAP
+              vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+              vec4 grassSample = texture2D( uGrassMap, vMapUv * 1.45 );
+              vec3 roadCol = sampledDiffuseColor.rgb * uRoadTint;
+              vec3 shoulderCol = grassSample.rgb * uShoulderTint;
+              float organicMask = smoothstep(0.06, 0.94, vRoadMask + (grassSample.g - 0.5) * 0.18);
+              vec3 openSurface = mix(shoulderCol, roadCol, organicMask);
+              vec3 tunSurface = texture2D( uTunnelRoadMap, vTunnelUv ).rgb * 1.15;
+              diffuseColor.rgb *= mix(openSurface, tunSurface, vTunnelMask);
+            #endif`
           )
           .replace(
-            'roughnessFactor *= texelRoughness.g;',
-            `float grassR = texture2D( uGrassRough, vRoughnessMapUv * 1.45 ).g;
-            roughnessFactor *= mix(grassR, texelRoughness.g, vRoadMask);`
+            '#include <roughnessmap_fragment>',
+            `float roughnessFactor = roughness;
+            #ifdef USE_ROUGHNESSMAP
+              vec4 texelRoughness = texture2D( roughnessMap, vRoughnessMapUv );
+              float grassR = texture2D( uGrassRough, vRoughnessMapUv * 1.45 ).g;
+              float tunR = texture2D( uTunnelRoadRough, vTunnelUv ).g;
+              float openR = mix(grassR, texelRoughness.g, vRoadMask);
+              roughnessFactor *= mix(openR, tunR, vTunnelMask);
+            #endif`
           );
       };
-      mat.customProgramCacheKey = () => `terrain-splat-${id}`;
+      mat.customProgramCacheKey = () => `terrain-splat-v2-${id}`;
       mats[id] = mat;
     }
     return mats;
@@ -1245,6 +1267,13 @@ export class TerrainSystem {
       const r2 = hash2d(chunkIdx * 97 + i, 2.7);
       const r3 = hash2d(chunkIdx * 97 + i, 3.9);
       const z = startZ + r1 * (endZ - startZ);
+      if (this.isInTunnelZone(z, 12, 12)) {
+        d.position.set(0, -999, z);
+        d.scale.set(0, 0, 0);
+        d.updateMatrix();
+        bundle.grass.setMatrixAt(i, d.matrix);
+        continue;
+      }
       const side = i % 2 === 0 ? -1 : 1;
       const lat = side * (ROAD_HALF_WIDTH + 0.12 + Math.pow(r2, 0.85) * 5.2);
       const x = this.sampleRoadCenterX(z) + lat;
@@ -1279,6 +1308,13 @@ export class TerrainSystem {
       const r2 = hash2d(chunkIdx * 53 + i, 5.5);
       const r3 = hash2d(chunkIdx * 53 + i, 6.8);
       const z = startZ + r1 * (endZ - startZ);
+      if (this.isInTunnelZone(z, 16, 12)) {
+        d.position.set(0, -999, z);
+        d.scale.set(0, 0, 0);
+        d.updateMatrix();
+        bundle.rocks.setMatrixAt(i, d.matrix);
+        continue;
+      }
       const side = i % 2 === 0 ? -1 : 1;
       const onTrack = i < ROAD_BUMPS_PER_CHUNK && z >= 24;
       const lat = onTrack
@@ -1322,23 +1358,24 @@ export class TerrainSystem {
       const r2 = hash2d(chunkIdx * 61 + i, 22.7);
       const r3 = hash2d(chunkIdx * 61 + i, 23.9);
       const z = startZ + 10 + r1 * (endZ - startZ - 14);
+      const inTun = this.isInTunnelZone(z, 26, 16);
       const side = i % 2 === 0 ? -1 : 1;
-      const lat = side * (ROAD_HALF_WIDTH + 0.65 + r2 * 4.4);
+      const lat = side * (ROAD_HALF_WIDTH + 2.25 + r2 * 4.8);
       const x = this.sampleRoadCenterX(z) + lat;
       const y = this.sampleHeight(x, z);
 
-      const sc = z < 26 ? 0.001 : (1.15 + r3 * 1.15);
+      const sc = (z < 26 || inTun) ? 0.0001 : (1.15 + r3 * 1.15);
       const sx = sc * (0.9 + r1 * 0.35);
       const sy = sc * (0.78 + r2 * 0.38);
       const sz = sc * (0.9 + r3 * 0.35);
 
-      d.position.set(x, y + sy * 0.24, z);
+      d.position.set(x, inTun ? -999 : (y + sy * 0.24), z);
       d.rotation.set((r1 - 0.5) * 0.35, r2 * Math.PI * 2, (r3 - 0.5) * 0.35);
-      d.scale.set(sx, sy, sz);
+      d.scale.set(inTun ? 0 : sx, inTun ? 0 : sy, inTun ? 0 : sz);
       d.updateMatrix();
       bundle.boulders.setMatrixAt(i, d.matrix);
 
-      if (z >= 26) {
+      if (z >= 26 && !inTun) {
         const obsRadius = Math.max(sx, sz) * 0.52;
         this.obstacles.push({
           chunkIdx,
@@ -1368,6 +1405,13 @@ export class TerrainSystem {
       const r2 = hash2d(chunkIdx * 71 + i, 14.5);
       const r3 = hash2d(chunkIdx * 71 + i, 15.8);
       const z = startZ + r1 * (endZ - startZ);
+      if (this.isInTunnelZone(z, 12, 12)) {
+        d.position.set(0, -999, z);
+        d.scale.set(0, 0, 0);
+        d.updateMatrix();
+        bundle.shrubs.setMatrixAt(i, d.matrix);
+        continue;
+      }
       const side = i % 2 === 0 ? -1 : 1;
       const lat = side * (ROAD_HALF_WIDTH + 1.15 + r2 * 7.2);
       const x = this.sampleRoadCenterX(z) + lat;
@@ -1398,6 +1442,14 @@ export class TerrainSystem {
       const r2 = hash2d(chunkIdx * 37 + i, 8.6);
       const r3 = hash2d(chunkIdx * 37 + i, 9.4);
       const z = startZ + r1 * (endZ - startZ);
+      if (this.isInTunnelZone(z, 10, 10)) {
+        d.position.set(0, -999, z);
+        d.scale.set(0, 0, 0);
+        d.updateMatrix();
+        bundle.pineCanopies.setMatrixAt(i, d.matrix);
+        bundle.pineTrunks.setMatrixAt(i, d.matrix);
+        continue;
+      }
       const side = i % 2 === 0 ? -1 : 1;
       const farTier = i >= PINE_PER_CHUNK - 6;
       const lat = side * (farTier ? (20.5 + r2 * 9.5) : (14.2 + r2 * 6.8));
@@ -1426,6 +1478,14 @@ export class TerrainSystem {
       const r2 = hash2d(chunkIdx * 41 + i, 11.7);
       const r3 = hash2d(chunkIdx * 41 + i, 12.3);
       const z = startZ + r1 * (endZ - startZ);
+      if (this.isInTunnelZone(z, 10, 10)) {
+        d.position.set(0, -999, z);
+        d.scale.set(0, 0, 0);
+        d.updateMatrix();
+        bundle.broadCanopies.setMatrixAt(i, d.matrix);
+        bundle.broadTrunks.setMatrixAt(i, d.matrix);
+        continue;
+      }
       const side = i % 2 === 1 ? -1 : 1;
       const farTier = i >= BROAD_PER_CHUNK - 4;
       const lat = side * (farTier ? (20.8 + r2 * 8.5) : (14.6 + r2 * 6.5));
@@ -1461,7 +1521,7 @@ export class TerrainSystem {
       const r2 = hash2d(chunkIdx * 83 + i, 32.5);
       const r3 = hash2d(chunkIdx * 83 + i, 33.9);
       const z = startZ + 4 + r1 * (endZ - startZ - 6);
-      if (z < 14) continue;
+      if (z < 14 || this.isInTunnelZone(z, 8, 8)) continue;
       const lat = (r2 * 2 - 1) * (ROAD_HALF_WIDTH + 1.4);
       const x = this.sampleRoadCenterX(z) + lat;
       const y = this.sampleHeight(x, z);
@@ -1506,7 +1566,7 @@ export class TerrainSystem {
     this.currentChunkIdx = 0;
     this.currentBiomeId = 'valley_01';
     this.nextFuelZ = FUEL_CAN_INTERVAL_METERS;
-    for (let i = -1; i <= 1; i++) this._spawnChunk(i);
+    for (let i = -1; i <= 2; i++) this._spawnChunk(i);
     if (this.mountainsGroup) {
       this.mountainsGroup.position.set(0, 0, 0);
     }
@@ -1528,6 +1588,7 @@ export class TerrainSystem {
     this.obstacles = [];
     this.wheelBumps = [];
     this.shrubSpots = [];
+    if (this.tunnelSystem) this.tunnelSystem.clear();
     if (this.looseMesh && this.looseRocks) {
       this._looseCursor = 0;
       this._dummy.position.set(0, -999, 0);
@@ -1539,6 +1600,14 @@ export class TerrainSystem {
       }
       this.looseMesh.instanceMatrix.needsUpdate = true;
     }
+  }
+
+  getTunnelState(z) {
+    return getTunnelState(z, this.seed);
+  }
+
+  isInTunnelZone(z, padBefore = 0, padAfter = 0) {
+    return Boolean(getTunnelAtZ(z, this.seed, padBefore, padAfter));
   }
 
   sampleRoadCenterX(z) {
@@ -1577,7 +1646,7 @@ export class TerrainSystem {
         dip += 0.5 * (1 + Math.cos(u * Math.PI)) * depth * roadEdge;
       }
     }
-    return dip * blend;
+    return dip * blend * (1 - this.getTunnelState(z).roadMask * 0.9);
   }
 
   sampleHeight(x, z) {
@@ -1618,13 +1687,21 @@ export class TerrainSystem {
 
     const cx = this.sampleRoadCenterX(z);
     const lat = x - cx;
+    const tState = this.getTunnelState(z);
+    const flatRamp = ramp * (1 - tState.heightFlatten * 0.85);
     // Lateral ripples/moguls for real left/right independent suspension articulation
-    const ripple = Math.sin(z * 0.24) * (lat / ROAD_HALF_WIDTH) * 0.28 * blend;
+    const ripple = Math.sin(z * 0.24) * (lat / ROAD_HALF_WIDTH) * 0.28 * blend * (1 - tState.heightFlatten * 0.65);
     // Banked road edges gently cradle vehicle while allowing high-edge drops
     const absLat = Math.abs(lat);
-    const bank = absLat > ROAD_HALF_WIDTH ? (absLat - ROAD_HALF_WIDTH) * 0.42 : 0;
+    let bank = absLat > ROAD_HALF_WIDTH ? (absLat - ROAD_HALF_WIDTH) * 0.42 : 0;
+    if (tState.roadMask > 0.01 && absLat > TUNNEL_CURB_WIDTH) {
+      bank *= (1 - tState.roadMask);
+      if (tState.inside && z > tState.tunnel.startZ + 4 && z < tState.tunnel.endZ - 4 && absLat > TUNNEL_CURB_WIDTH + 0.9) {
+        bank -= 1.65;
+      }
+    }
     const dip = this.sampleRoadDip(x, z, lat);
-    return (macro + ramp) * blend + ripple + bank - dip;
+    return (macro * (1 - tState.heightFlatten * 0.62) + flatRamp) * blend + ripple + bank - dip;
   }
 
   sampleWheelHeight(x, z) {
@@ -1819,7 +1896,7 @@ export class TerrainSystem {
         this.chunks.delete(oldIdx);
       }
       this.currentChunkIdx += 1;
-      this._spawnChunk(this.currentChunkIdx + 1);
+      this._spawnChunk(this.currentChunkIdx + 2);
     }
 
     if (this.mountainsGroup) {
@@ -1842,6 +1919,7 @@ export class TerrainSystem {
     this.obstacles = this.obstacles.filter((o) => o.chunkIdx >= this.currentChunkIdx - 1);
     this.wheelBumps = this.wheelBumps.filter((b) => b.chunkIdx >= this.currentChunkIdx - 1);
     this.shrubSpots = this.shrubSpots.filter((s) => s.chunkIdx >= this.currentChunkIdx - 1);
+    if (this.tunnelSystem) this.tunnelSystem.cleanupBeforeChunk(this.currentChunkIdx - 1);
     if (this.looseMesh && this.looseRocks) {
       let hid = false;
       this._dummy.position.set(0, -999, 0);
@@ -1920,6 +1998,14 @@ export class TerrainSystem {
       this._spawnLooseRocksForChunk(startZ, chunkIdx, biome);
       this._populateGiantProps(group, startZ, chunkIdx, biome);
       this._populatePickupsAndArches(group, startZ, endZ, chunkIdx, biome);
+      if (this.tunnelSystem) {
+        this.tunnelSystem.buildForChunk(
+          group, startZ, endZ, chunkIdx, this.seed,
+          (z) => this.sampleRoadCenterX(z),
+          (x, z) => this.sampleHeight(x, z),
+          biome, this.obstacles, this.overheads
+        );
+      }
     }
 
     this.scene.add(group);
@@ -1931,13 +2017,16 @@ export class TerrainSystem {
     const colsX = 18;
     const positions = [];
     const uvs = [];
+    const tunnelUvs = [];
     const colors = [];
     const roadMasks = [];
+    const tunnelMasks = [];
     const indices = [];
 
     for (let iz = 0; iz <= stepsZ; iz++) {
       const z = startZ + (iz / stepsZ) * (endZ - startZ);
       const cx = this.sampleRoadCenterX(z);
+      const tState = this.getTunnelState(z);
       for (let ix = 0; ix <= colsX; ix++) {
         const u = (ix / colsX) * 2 - 1;
         // Concentrate vertex density across the road & ruts while keeping wide hill shoulders
@@ -1947,11 +2036,14 @@ export class TerrainSystem {
         const dip = this.sampleRoadDip(x, z, lat);
         positions.push(x, y, z);
         uvs.push(lat * 0.14 + 0.5, z * 0.14);
+        tunnelUvs.push(lat / (TUNNEL_CURB_WIDTH * 2.0) + 0.5, z * 0.09);
 
         const aLat = Math.abs(lat);
         // Smooth vertex splat weight (1 = dirt road core, 0 = outer grass/shoulder)
         const mask = Math.max(0, Math.min(1, 1 - (aLat - (ROAD_HALF_WIDTH - 1.1)) / 2.0));
         roadMasks.push(mask);
+        const latFlat = aLat <= TUNNEL_CURB_WIDTH + 0.9 ? 1.0 : Math.max(0, 1 - (aLat - (TUNNEL_CURB_WIDTH + 0.9)) / 1.4);
+        tunnelMasks.push(tState.roadMask * latFlat);
 
         // Ambient occlusion darkening inside road potholes, ruts & ditch border
         const ditchAO = Math.exp(-Math.pow((aLat - (ROAD_HALF_WIDTH + 0.8)) / 1.4, 2)) * 0.10;
@@ -1975,8 +2067,10 @@ export class TerrainSystem {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setAttribute('aTunnelUv', new THREE.Float32BufferAttribute(tunnelUvs, 2));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geo.setAttribute('aRoadMask', new THREE.Float32BufferAttribute(roadMasks, 1));
+    geo.setAttribute('aTunnelMask', new THREE.Float32BufferAttribute(tunnelMasks, 1));
     geo.setIndex(indices);
     geo.computeVertexNormals();
 
@@ -1990,6 +2084,7 @@ export class TerrainSystem {
     // Giant micro-scale objects flanking the track for Tiny Ride toy-world scale
     for (let i = 0; i < 10; i++) {
       const z = startZ + 5 + i * 7.6;
+      if (this.isInTunnelZone(z, 24, 16)) continue;
       const side = i % 2 === 0 ? -1 : 1;
       const offset = ROAD_HALF_WIDTH + 2.8 + ((chunkIdx * 7 + i * 3) % 5) * 1.4;
       const x = this.sampleRoadCenterX(z) + side * offset;
@@ -2235,12 +2330,13 @@ export class TerrainSystem {
       this.nextFuelZ += FUEL_CAN_INTERVAL_METERS;
     }
 
-    // Low overhead Red Structural Steel Truss Bridge past 120m (clearable safely underneath, snaps neck if jumped into!)
-    if (startZ >= 120 && chunkIdx % 2 === 1) {
-      const oz = startZ + 48;
+    // Low overhead Red Structural Steel Truss Bridge past 120m (skip launch-ramp crests & tunnel zones)
+    const oz = startZ + 48;
+    const ozPhase = oz % 125;
+    if (startZ >= 120 && chunkIdx % 2 === 1 && !(ozPhase > 65 && ozPhase < 108) && !this.isInTunnelZone(oz, 24, 24)) {
       const cx = this.sampleRoadCenterX(oz);
       const gy = this.sampleHeight(cx, oz);
-      const clearanceY = gy + 2.35;
+      const clearanceY = gy + 3.45;
       const arch = new THREE.Group();
 
       const lowerChord = new THREE.Mesh(this._sharedGeos.trussChord, this._sharedMats.steelRed);
@@ -2254,9 +2350,11 @@ export class TerrainSystem {
       const postLX = cx - ROAD_HALF_WIDTH - 0.3;
       const postRX = cx + ROAD_HALF_WIDTH + 0.3;
       const pL = new THREE.Mesh(this._sharedGeos.trussPost, this._sharedMats.steelRed);
-      pL.position.set(postLX, gy + 1.4, oz);
+      pL.scale.y = 1.45;
+      pL.position.set(postLX, gy + 2.0, oz);
       const pR = new THREE.Mesh(this._sharedGeos.trussPost, this._sharedMats.steelRed);
-      pR.position.set(postRX, gy + 1.4, oz);
+      pR.scale.y = 1.45;
+      pR.position.set(postRX, gy + 2.0, oz);
       const footL = new THREE.Mesh(this._sharedGeos.trussFooting, this._sharedMats.concrete);
       footL.position.set(postLX, gy + 0.18, oz);
       const footR = new THREE.Mesh(this._sharedGeos.trussFooting, this._sharedMats.concrete);
@@ -2319,12 +2417,18 @@ export class TerrainSystem {
     if (chunk.foliageBundle) {
       this._releaseFoliageBundle(chunk.foliageBundle);
     }
+    chunk.group.traverse((c) => {
+      if (c.isMesh && c.userData?.chunkOwnedGeo && c.geometry) {
+        c.geometry.dispose();
+      }
+    });
     this.scene.remove(chunk.group);
     chunk.mesh.geometry.dispose();
   }
 
   dispose() {
     this.clear();
+    if (this.tunnelSystem) this.tunnelSystem.dispose();
     if (this.skyDome?.mesh) {
       this.scene.remove(this.skyDome.mesh);
     }

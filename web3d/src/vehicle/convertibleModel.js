@@ -30,7 +30,10 @@ export class ConvertibleCarModel {
     this.exhaustCoreMat = null;
     this.headlightCones = [];
     this.headlightBeamMat = null;
+    this.headlightMat = null;
     this.headlightSpot = null;
+    this.headlightBounce = null;
+    this.headlightLevel = 0;
     this.wheelSpinAngle = 0;
     this._flameTime = 0;
 
@@ -229,7 +232,7 @@ export class ConvertibleCarModel {
     const glassMat = this._trackMat(new THREE.MeshPhysicalMaterial({
       color: '#b3e5fc', transparent: true, opacity: 0.24, roughness: 0.08, metalness: 0.1, side: THREE.DoubleSide,
     }));
-    const headlightMat = this._trackMat(new THREE.MeshStandardMaterial({
+    this.headlightMat = this._trackMat(new THREE.MeshStandardMaterial({
       color: '#fffde7', emissive: '#fff59d', emissiveIntensity: 1.8, roughness: 0.15,
     }));
     this.brakeMat = this._trackMat(new THREE.MeshStandardMaterial({
@@ -360,7 +363,7 @@ export class ConvertibleCarModel {
 
     const hlX = coreW * 0.34;
     for (const sideX of [hlX, -hlX]) {
-      const hl = new THREE.Mesh(hlGeo, headlightMat);
+      const hl = new THREE.Mesh(hlGeo, this.headlightMat);
       hl.position.set(sideX, 0.22, noseZ - 0.01);
       const cone = new THREE.Mesh(beamConeGeo, this.headlightBeamMat);
       cone.position.set(sideX, 0.22, noseZ + 0.04);
@@ -369,11 +372,13 @@ export class ConvertibleCarModel {
       this.headlightCones.push(cone);
     }
 
-    // Single fast unshadowed SpotLight projecting forward onto dirt & hills
-    this.headlightSpot = new THREE.SpotLight('#fff4d0', 2.4, 24, 0.58, 0.65, 1.4);
-    this.headlightSpot.position.set(0, 0.35, noseZ + 0.05);
-    this.headlightSpot.target.position.set(0, -0.35, noseZ + 12.0);
-    this.chassisGroup.add(this.headlightSpot, this.headlightSpot.target);
+    // Long-throw unshadowed SpotLight + close bumper bounce light for tunnel floor & walls
+    this.headlightSpot = new THREE.SpotLight('#fff4d0', 2.4, 58, 0.68, 0.58, 1.15);
+    this.headlightSpot.position.set(0, 0.40, noseZ + 0.08);
+    this.headlightSpot.target.position.set(0, -0.25, noseZ + 18.0);
+    this.headlightBounce = new THREE.PointLight('#ffeec2', 0.0, 16, 1.5);
+    this.headlightBounce.position.set(0, 0.52, noseZ + 1.8);
+    this.chassisGroup.add(this.headlightSpot, this.headlightSpot.target, this.headlightBounce);
 
     // 4. Open Exposed Rear Engine Bay (replaces plain solid trunk box!)
     const rearLen = L * 0.28;
@@ -848,15 +853,15 @@ export class ConvertibleCarModel {
     });
   }
 
-  updateVisuals(state, dt = 0.016) {
-    this.syncFromPhysics(state, dt);
+  updateVisuals(state, dt = 0.016, headlightsActive = false) {
+    this.syncFromPhysics(state, dt, headlightsActive);
   }
 
   /**
    * Synchronizes chassis pose, independent 4-wheel travel into arches, continuous struts,
    * steering wheel, brake lights, glowing exhaust cores, nitro flames, headlights, and ragdoll.
    */
-  syncFromPhysics(state, dt = 0.016) {
+  syncFromPhysics(state, dt = 0.016, headlightsActive = false) {
     this._flameTime += dt;
     this.root.position.copy(state.pos);
     this.chassisGroup.rotation.order = 'YXZ';
@@ -916,12 +921,24 @@ export class ConvertibleCarModel {
       }
     }
 
-    // Volumetric headlight cones + SpotLight intensity
+    // Auto High-Beam Headlights (subtle DRL in daylight, bright projection cones inside tunnels)
+    const targetHL = state.isDriverDead ? 0.05 : (headlightsActive ? 1.0 : 0.0);
+    this.headlightLevel = THREE.MathUtils.lerp(this.headlightLevel, targetHL, Math.min(1, dt * 6.5));
+    const hl = this.headlightLevel;
+    if (this.headlightMat) {
+      this.headlightMat.emissiveIntensity = state.isDriverDead ? 0.25 : THREE.MathUtils.lerp(0.95, 3.8, hl);
+    }
     if (this.headlightBeamMat) {
-      this.headlightBeamMat.uniforms.uOpacity.value = state.isDriverDead ? 0.04 : 0.24;
+      this.headlightBeamMat.uniforms.uOpacity.value = state.isDriverDead ? 0.02 : THREE.MathUtils.lerp(0.06, 0.34, hl);
+    }
+    for (let i = 0; i < this.headlightCones.length; i++) {
+      this.headlightCones[i].scale.set(1 + hl * 0.35, 1 + hl * 0.35, 1 + hl * 0.90);
     }
     if (this.headlightSpot) {
-      this.headlightSpot.intensity = state.isDriverDead ? 0.4 : 2.4;
+      this.headlightSpot.intensity = state.isDriverDead ? 0.15 : THREE.MathUtils.lerp(0.55, 24.0, hl);
+    }
+    if (this.headlightBounce) {
+      this.headlightBounce.intensity = state.isDriverDead ? 0.0 : hl * 3.8;
     }
 
     this.chassisGroup.updateMatrixWorld(false);

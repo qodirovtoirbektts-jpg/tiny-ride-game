@@ -328,10 +328,14 @@ class TinyRide3DApp {
     this.revivedOnce = false;
     this.totalTime = 0;
     this.lastBiomeId = 'valley';
+    this._wasInTunnel = false;
     this._skidTimer = 0;
     this._exhaustVfxTimer = 0;
     this._clodVfxTimer = 0;
     this._nitroHapticTimer = 0;
+    this._tunnelFogColor = new THREE.Color('#0c1017');
+    this._tunnelHemiColor = new THREE.Color('#253142');
+    this._tunnelHemiGround = new THREE.Color('#14181f');
     this._skidNormal = new THREE.Vector3(0, 1, 0);
     this._aoGroundNormal = new THREE.Vector3(0, 1, 0);
     this._tmpExPos = new THREE.Vector3();
@@ -600,6 +604,7 @@ class TinyRide3DApp {
 
   _enterMenu() {
     this.state = STATE.MENU;
+    this._wasInTunnel = false;
     webAudio.setEngineActive(false);
     webAudio.setMusicActive(true, 0.035);
     this._clearAllVfx();
@@ -640,25 +645,43 @@ class TinyRide3DApp {
     this.runCoins = 0;
     this.revivedOnce = false;
     this.lastBiomeId = 'valley';
+    this._wasInTunnel = false;
     this._nitroHapticTimer = 0;
 
     this.ui.setCrashEffects(false);
     this._clearAllVfx();
-    this.terrain.reset(Math.random() * 5000);
-    this.terrain.currentBiomeId = 'valley_01';
+    const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const customSeed = urlParams && urlParams.has('seed') ? Number(urlParams.get('seed')) : null;
+    const customStartZ = urlParams && urlParams.has('startZ') ? Math.max(2, Number(urlParams.get('startZ')) || 2) : 2;
+    this.terrain.reset(Number.isFinite(customSeed) ? customSeed : Math.random() * 5000);
+    if (customStartZ > 2) {
+      this.terrain.updateAroundZ(customStartZ);
+    }
+    const startBiome = getBiomeAtDistance(Math.max(0, customStartZ - 2));
+    this.lastBiomeId = startBiome.id;
+    this.terrain.currentBiomeId = `${startBiome.id}_01`;
     this._spawnCarModel(chosenId);
     const upgrades = saveManager.data.upgrades[chosenId] || {};
     this.physics.reset(chosenId, upgrades, this.terrain);
-    this.carModel.syncFromPhysics(this.physics, 0.016);
+    if (customStartZ > 2) {
+      const sx = this.terrain.sampleRoadCenterX(customStartZ);
+      const sy = this.terrain.sampleHeight(sx, customStartZ) + this.physics.spec.wheelRadius + this.physics.spec.restLength;
+      const aheadX = this.terrain.sampleRoadCenterX(customStartZ + 8);
+      this.physics.pos.set(sx, sy, customStartZ);
+      this.physics.yaw = Math.atan2(aheadX - sx, 8);
+      this.physics.distanceMeters = Math.floor(customStartZ - 2);
+    }
+    const initTun = this.terrain.getTunnelState(this.physics.pos.z);
+    this.carModel.syncFromPhysics(this.physics, 0.016, initTun.headlightsOn);
     this.terrain.sampleSurfaceNormal(this.physics.pos.x, this.physics.pos.z, this._aoGroundNormal);
     this.carModel.updateContactShadow(this.terrain.sampleHeight(this.physics.pos.x, this.physics.pos.z), this._aoGroundNormal, this.physics.yaw);
     this.terrain.setVehicleContext(this.physics.pos, this.physics.vel, this.totalTime);
-    this.camCtrl.snapImmediate(this.physics, this.carModel);
+    this.camCtrl.snapImmediate(this.physics, this.carModel, this.terrain);
 
     this.ui.renderGameHud(this.camCtrl.mode);
     webAudio.setEngineActive(true);
     webAudio.setMusicActive(true, 0.06);
-    this._applyBiomeAtmosphere(getBiomeAtDistance(0), 1);
+    this._applyBiomeAtmosphere(startBiome, 1, initTun);
   }
 
   _cycleCamera() {
@@ -696,8 +719,8 @@ class TinyRide3DApp {
     this.ui.setCrashEffects(false);
     this.carModel.driver.reset();
     this.physics.revive(this.terrain);
-    this.carModel.syncFromPhysics(this.physics, 0.016);
-    this.camCtrl.snapImmediate(this.physics, this.carModel);
+    this.carModel.syncFromPhysics(this.physics, 0.016, this.terrain.getTunnelState(this.physics.pos.z).headlightsOn);
+    this.camCtrl.snapImmediate(this.physics, this.carModel, this.terrain);
     this.state = STATE.PLAYING;
     webAudio.setEngineActive(true);
     webAudio.setMusicActive(true, 0.06);
@@ -747,26 +770,55 @@ class TinyRide3DApp {
     });
   }
 
-  _applyBiomeAtmosphere(biome, blendFactor) {
+  _applyBiomeAtmosphere(biome, blendFactor, tunnelState = null) {
     this.terrain.currentBiomeId = `${biome.id}_01`;
+    const tunDark = tunnelState ? tunnelState.darkness : 0;
+    const tunGlare = tunnelState ? tunnelState.exitGlare : 0;
+
     this.skyColor.set(biome.fogColor);
     this.hemiTargetColor.set(biome.skyBottom);
     const groundHex = biome.id === 'desert' ? '#8a5430' : biome.id === 'arctic' ? '#7ea8c2' : '#4c6832';
     const sunHex = biome.id === 'desert' ? '#ffd9a6' : biome.id === 'arctic' ? '#e8f5ff' : '#fff4dc';
     this._hemiGroundColor.set(groundHex);
     this._sunTargetColor.set(sunHex);
+
+    if (tunDark > 0.001) {
+      this._tunnelFogColor.set(tunnelState.variant?.fogColor || '#0c1017');
+      this.skyColor.lerp(this._tunnelFogColor, tunDark);
+      this.hemiTargetColor.lerp(this._tunnelHemiColor, tunDark);
+      this._hemiGroundColor.lerp(this._tunnelHemiGround, tunDark);
+    }
+
     const k = Math.min(1, blendFactor);
     this.scene.background.lerp(this.skyColor, k);
     this.scene.fog.color.lerp(this.skyColor, k);
-    this.hemiLight.color.lerp(this.hemiTargetColor, k * 0.5);
-    this.hemiLight.groundColor.lerp(this._hemiGroundColor, k * 0.5);
+    this.scene.fog.density = THREE.MathUtils.lerp(this.scene.fog.density, THREE.MathUtils.lerp(0.0068, 0.0175, tunDark), k);
+    this.hemiLight.color.lerp(this.hemiTargetColor, k * 0.6);
+    this.hemiLight.groundColor.lerp(this._hemiGroundColor, k * 0.6);
     this.sunLight.color.lerp(this._sunTargetColor, k * 0.5);
-    if (this.terrain.updateSkyDome) {
+
+    this.sunLight.intensity = THREE.MathUtils.lerp(2.45, 0.04, Math.min(1, tunDark * 1.15));
+    this.fillLight.intensity = THREE.MathUtils.lerp(0.58, 0.05, tunDark);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.92, 0.16, tunDark);
+
+    // Human eye-adaptation curve on portal entry and bright daylight rebound upon exit
+    const entryAdaptDip = -0.22 * Math.sin(tunDark * Math.PI);
+    const darkAdaptLift = 0.16 * tunDark;
+    const exitFlash = 0.28 * tunGlare;
+    this.renderer.toneMappingExposure = THREE.MathUtils.clamp(1.15 + entryAdaptDip + darkAdaptLift + exitFlash, 0.86, 1.44);
+
+    // Keep distant sky & mountain backdrop hidden only deep in mid-tunnel; reveal exit daylight ahead!
+    const hideOpenSky = Boolean(tunnelState?.inside && tunnelState.covered > 24 && tunnelState.remaining > 55 && tunDark > 0.88);
+    if (this.terrain.skyDome?.mesh) this.terrain.skyDome.mesh.visible = !hideOpenSky;
+    if (this.terrain.cloudsGroup) this.terrain.cloudsGroup.visible = !hideOpenSky;
+    if (this.terrain.mountainsGroup) this.terrain.mountainsGroup.visible = !hideOpenSky;
+
+    if (this.terrain.updateSkyDome && !hideOpenSky) {
       this.terrain.updateSkyDome(biome, k);
     }
   }
 
-  _emitSkidMarksAndSparks(dt, stepInput, biome) {
+  _emitSkidMarksAndSparks(dt, stepInput, biome, tunState = null) {
     const p = this.physics;
     const s = p.spec;
     const hardBrake = Boolean(stepInput.brake && Math.abs(p.forwardSpeed) > 2.4);
@@ -787,9 +839,10 @@ class TinyRide3DApp {
         const halfWB = s.wheelbase * 0.5;
         const lenScale = THREE.MathUtils.clamp(Math.abs(p.forwardSpeed) * 0.055, 0.85, 1.75);
         const startIdx = (hardBrake || turning) ? 0 : 2;
+        const inConcrete = Boolean(tunState && tunState.roadMask > 0.55);
         const trackTint = (hardBrake || sliding)
-          ? '#3b291a'
-          : (biome.id === 'arctic' ? '#8ea8b8' : biome.id === 'desert' ? '#9e744e' : '#8c7056');
+          ? (inConcrete ? '#1c1f24' : '#3b291a')
+          : (inConcrete ? '#3a3f46' : (biome.id === 'arctic' ? '#8ea8b8' : biome.id === 'desert' ? '#9e744e' : '#8c7056'));
 
         for (let i = startIdx; i < 4; i++) {
           if (!p.wheelGround[i]) continue;
@@ -834,9 +887,10 @@ class TinyRide3DApp {
           : Math.max(0.045, 0.085 - speedNorm * 0.03);
         const halfTW = s.trackWidth * 0.5;
         const halfWB = s.wheelbase * 0.5;
-        const clodHex = biome.id === 'arctic' ? '#d8eef7' : biome.id === 'desert' ? '#9c7148' : '#4a321f';
+        const inConcrete = Boolean(tunState && tunState.roadMask > 0.55);
+        const clodHex = inConcrete ? '#464b54' : (biome.id === 'arctic' ? '#d8eef7' : biome.id === 'desert' ? '#9c7148' : '#4a321f');
         const pebbleHex = biome.id === 'arctic' ? '#90a4ae' : '#3a2d24';
-        const dustRGB = biome.id === 'arctic' ? [0.88, 0.96, 1.0] : biome.id === 'desert' ? [0.88, 0.72, 0.48] : [0.72, 0.60, 0.46];
+        const dustRGB = inConcrete ? [0.58, 0.60, 0.65] : (biome.id === 'arctic' ? [0.88, 0.96, 1.0] : biome.id === 'desert' ? [0.88, 0.72, 0.48] : [0.72, 0.60, 0.46]);
 
         for (let r = 2; r <= 3; r++) {
           if (!p.wheelGround[r]) continue;
@@ -1055,15 +1109,33 @@ class TinyRide3DApp {
         this.lastBiomeId = biome.id;
         this.ui.showToast(`🌍 ${biome.name.toUpperCase()}`, '#4fc3f7', 1.5);
       }
+      const tunState = this.terrain.getTunnelState(this.physics.pos.z);
+      if (tunState.inside && !this._wasInTunnel) {
+        this._wasInTunnel = true;
+        this.ui.showToast(`⛰ TUNNEL (${tunState.length} m) · 🔦 LIGHTS ON`, '#ffca28', 1.55);
+      } else if (!tunState.inside && this._wasInTunnel) {
+        this._wasInTunnel = false;
+        this.ui.showToast('☀ OPEN NATURE', '#81c784', 1.25);
+      }
+
       this.terrain.updateAroundZ(this.physics.pos.z);
       this.terrain.setVehicleContext(this.physics.pos, this.physics.vel, this.totalTime);
       this.terrain.animatePickups(this.totalTime, simDt, this.physics.pos);
       this.terrain.updateDynamicRocks(simDt, this.physics, this.clodPool, biome);
-      this.carModel.syncFromPhysics(this.physics, simDt);
+      if (this.terrain.tunnelSystem) {
+        this.terrain.tunnelSystem.update(
+          this.totalTime,
+          this.physics.pos,
+          tunState,
+          (z) => this.terrain.sampleRoadCenterX(z),
+          (x, z) => this.terrain.sampleHeight(x, z)
+        );
+      }
+      this.carModel.syncFromPhysics(this.physics, simDt, tunState.headlightsOn);
       this.terrain.sampleSurfaceNormal(this.physics.pos.x, this.physics.pos.z, this._aoGroundNormal);
       this.carModel.updateContactShadow(this.terrain.sampleHeight(this.physics.pos.x, this.physics.pos.z), this._aoGroundNormal, this.physics.yaw);
       this.camCtrl.update(rawDt, this.physics, this.carModel, this.terrain);
-      this._emitSkidMarksAndSparks(simDt, stepInput, biome);
+      this._emitSkidMarksAndSparks(simDt, stepInput, biome, tunState);
       this.dust.update(simDt);
       this.smokePool.update(simDt, this.camera);
       this.clodPool.update(simDt, this.terrain);
@@ -1078,8 +1150,8 @@ class TinyRide3DApp {
         this._nitroHapticTimer = 0;
       }
 
-      this._applyBiomeAtmosphere(biome, rawDt * 1.8);
-      this.ui.updateHud(rawDt, this.physics, biome, this.runCoins);
+      this._applyBiomeAtmosphere(biome, rawDt * 2.4, tunState);
+      this.ui.updateHud(rawDt, this.physics, biome, this.runCoins, tunState);
 
       if (this.state === STATE.PLAYING) {
         let gndCount = 0;
@@ -1088,13 +1160,15 @@ class TinyRide3DApp {
         const brkIntensity = (stepInput.brake && spdAbs > 2.0) || Math.abs(this.physics.latSpeed) > 2.8
           ? Math.min(1, spdAbs / 18 + Math.abs(this.physics.latSpeed) / 10)
           : 0;
+        const tunnelAcoustics = tunState.inside ? Math.max(0.45, tunState.darkness) : tunState.darkness;
         webAudio.updateEngine(
           Math.min(1, spdAbs / Math.max(10, this.physics.spec.topSpeed)),
           stepInput.gas && this.physics.fuelSeconds > 0,
           Math.min(1, spdAbs / 40),
           gndCount / 4,
           brkIntensity,
-          !this.physics.engineStopped && !this.physics.isDriverDead
+          !this.physics.engineStopped && !this.physics.isDriverDead,
+          tunnelAcoustics
         );
       }
 

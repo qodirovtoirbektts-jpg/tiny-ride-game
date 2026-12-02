@@ -190,6 +190,16 @@ html, body, #game-shell {
   align-items: flex-end;
 }
 
+.horn-btn {
+  min-width: 78px;
+  height: 74px;
+  border-radius: 18px;
+  font-size: 13px;
+  line-height: 1.15;
+  flex-shrink: 0;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+}
+
 .pedal-btn {
   width: clamp(110px, 18vw, 170px);
   height: clamp(86px, 16vh, 136px);
@@ -205,7 +215,7 @@ html, body, #game-shell {
   font-size: 24px;
 }
 
-.pedal-btn.active, .steer-btn.active {
+.pedal-btn.active, .steer-btn.active, .horn-btn.active {
   transform: scale(0.92);
   filter: brightness(1.18);
 }
