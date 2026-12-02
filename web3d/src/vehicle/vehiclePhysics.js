@@ -50,8 +50,8 @@ export class VehiclePhysics {
 
     this.isDriverDead = false;
     this.deathReason = '';
-    this.fuelSeconds = 30;
-    this.maxFuelSeconds = 30;
+    this.fuelSeconds = 65;
+    this.maxFuelSeconds = 65;
     this.nitroTimer = 0;
     this.stuckTimer = 0;
     this.canNudge = false;
@@ -68,6 +68,7 @@ export class VehiclePhysics {
     this._accumulator = 0;
     this._dustTimer = 0;
     this._impactCooldown = 0;
+    this._bumpCooldown = 0;
     this._prevSpeedFwd = 0;
     this._prevSpeedLat = 0;
     this._prevVelY = 0;
@@ -172,6 +173,7 @@ export class VehiclePhysics {
     this._accumulator = 0;
     this._dustTimer = 0;
     this._impactCooldown = 0;
+    this._bumpCooldown = 0;
     this._prevSpeedFwd = 0;
     this._prevSpeedLat = 0;
     this._prevVelY = 0;
@@ -195,6 +197,7 @@ export class VehiclePhysics {
     this.yawRate = 0;
     this.stuckTimer = 0;
     this._impactCooldown = 0;
+    this._bumpCooldown = 0;
     this.canNudge = false;
   }
 
@@ -225,9 +228,9 @@ export class VehiclePhysics {
     const safeDt = Math.min(dt, 0.05);
     this._accumulator += safeDt;
 
-    // Fuel consumption & nitro decay outside fixed loop
+    // Fuel consumption & nitro decay outside fixed loop (extended tank autonomy)
     if (!this.isDriverDead) {
-      const burnRate = (input.gas ? 1.0 : 0.42) * (this.nitroTimer > 0 ? 1.4 : 1.0);
+      const burnRate = input.gas ? 0.80 : 0.24;
       this.fuelSeconds = Math.max(0, this.fuelSeconds - safeDt * burnRate);
       if (this.fuelSeconds <= this.maxFuelSeconds * 0.2 && !this.lowFuelWarned) {
         this.lowFuelWarned = true;
@@ -286,13 +289,16 @@ export class VehiclePhysics {
     const halfWB = s.wheelbase * 0.5;
     const halfTW = s.trackWidth * 0.5;
     const mountY = 0.12;
-    const maxComp = s.restLength + 0.14;
+    const maxComp = s.restLength + 0.18;
 
-    const kWheel = s.springStiffness * 0.062;
-    const dWheel = s.damping * 0.25;
+    const kWheel = s.springStiffness * 0.056;
+    const dWheel = s.damping * 0.22;
 
     if (this._impactCooldown > 0) {
       this._impactCooldown = Math.max(0, this._impactCooldown - dt);
+    }
+    if (this._bumpCooldown > 0) {
+      this._bumpCooldown = Math.max(0, this._bumpCooldown - dt);
     }
 
     let totalNormalY = 0;
@@ -312,7 +318,9 @@ export class VehiclePhysics {
         .addScaledVector(this._up, mountY)
         .addScaledVector(this._fwd, lz);
 
-      const gy = terrain.sampleHeight(this._mountPos.x, this._mountPos.z);
+      const gy = terrain.sampleWheelHeight
+        ? terrain.sampleWheelHeight(this._mountPos.x, this._mountPos.z)
+        : terrain.sampleHeight(this._mountPos.x, this._mountPos.z);
       // Full-droop bottom of tire relative to mountY
       const droopReach = s.restLength + s.wheelRadius;
       const rayHeight = this._mountPos.y - gy;
@@ -325,7 +333,7 @@ export class VehiclePhysics {
         this.wheelGround[i] = true;
         groundedCount++;
 
-        const compVel = clamp((clampedComp - this.prevWheelComp[i]) / dt, -14, 14);
+        const compVel = clamp((clampedComp - this.prevWheelComp[i]) / dt, -16, 16);
         let springForce = clampedComp * kWheel + compVel * dWheel;
 
         // Progressive bump-stop if heavy landing exceeds full arch travel
@@ -334,11 +342,16 @@ export class VehiclePhysics {
         }
         springForce = Math.max(0, springForce);
 
+        if (compVel > 4.2 && this._bumpCooldown <= 0 && !this.isDriverDead) {
+          this._bumpCooldown = 0.16;
+          if (callbacks.onLanding) callbacks.onLanding(4.8);
+        }
+
         totalNormalY += springForce;
         // Front (+Z) pushing up pitches nose UP (negative pitch angle in YXZ)
-        pitchTorque -= springForce * zSign * 0.56;
+        pitchTorque -= springForce * zSign * 0.68;
         // Left (+X) pushing up leans body RIGHT (positive roll angle in YXZ)
-        rollTorque += springForce * xSign * 0.62;
+        rollTorque += springForce * xSign * 0.78;
       } else {
         // Unloaded wheel extends smoothly down inside arch
         this.wheelComp[i] = THREE.MathUtils.lerp(this.wheelComp[i], 0, dt * 16);
@@ -350,9 +363,15 @@ export class VehiclePhysics {
     const netAccelY = (totalNormalY / s.mass) - GRAVITY;
     this.vel.y += netAccelY * dt;
 
-    // Ground road slope alignment + longitudinal/lateral decomposition
-    this.forwardSpeed = this.vel.x * this._fwd.x + this.vel.z * this._fwd.z;
-    this.latSpeed = this.vel.x * this._right.x + this.vel.z * this._right.z;
+    // Ground road slope alignment + unit horizontal longitudinal/lateral decomposition
+    // (Must normalize in XZ so pitched _fwd never shrinks velocity by cos^2(pitch) per 120Hz substep)
+    const fxz = Math.hypot(this._fwd.x, this._fwd.z);
+    const hFwdX = fxz > 0.05 ? this._fwd.x / fxz : Math.sin(this.yaw);
+    const hFwdZ = fxz > 0.05 ? this._fwd.z / fxz : Math.cos(this.yaw);
+    const hRightX = hFwdZ;
+    const hRightZ = -hFwdX;
+    this.forwardSpeed = this.vel.x * hFwdX + this.vel.z * hFwdZ;
+    this.latSpeed = this.vel.x * hRightX + this.vel.z * hRightZ;
 
     const canPower = !this.isDriverDead && this.fuelSeconds > 0;
     const throttle = canPower && input.gas ? 1 : 0;
@@ -390,17 +409,18 @@ export class VehiclePhysics {
       const slopeFwd = this._normal.x * this._fwd.x + this._normal.z * this._fwd.z;
       const grip = clamp(s.friction * biome.friction * (groundedCount / 4), 0.35, 2.6);
 
-      // Drive force (Nitro boost multiplies top speed & acceleration)
+      // Drive force (Nitro boost multiplies top speed & acceleration; strong hill-climbing torque!)
       const nitroMult = this.nitroTimer > 0 ? 1.42 : 1.0;
       const topSpd = s.topSpeed * nitroMult;
 
-      let longAccel = slopeFwd * GRAVITY * 0.92;
+      let longAccel = slopeFwd * GRAVITY * 0.45;
       if (throttle > 0) {
-        const headroom = clamp(1.0 - Math.max(0, this.forwardSpeed) / topSpd, 0.12, 1.0);
-        const drive = (s.torque / s.mass) * grip * 0.85 * headroom * nitroMult;
+        const headroom = clamp(1.0 - Math.max(0, this.forwardSpeed) / topSpd, 0.28, 1.0);
+        const lowEndBoost = this.forwardSpeed < topSpd * 0.55 ? 1.25 : 1.0;
+        const drive = (s.torque / s.mass) * grip * 1.28 * headroom * lowEndBoost * nitroMult;
         longAccel += drive;
         // Dynamic Acceleration Rear Squat (compresses rear, lifts nose slightly!)
-        pitchTorque -= (drive * 0.26) / s.mass;
+        pitchTorque -= (drive * 0.20) / s.mass;
       }
 
       if (brake > 0) {
@@ -437,10 +457,15 @@ export class VehiclePhysics {
         this.yaw += wrapAngle(targetHeading - this.yaw) * dt * 0.85;
       }
 
-      // Reconstruct horizontal world velocity from updated basis
+      // Reconstruct horizontal world velocity along unit XZ heading vectors
       this._updateBasis();
-      this.vel.x = this._fwd.x * this.forwardSpeed + this._right.x * this.latSpeed;
-      this.vel.z = this._fwd.z * this.forwardSpeed + this._right.z * this.latSpeed;
+      const fxz2 = Math.hypot(this._fwd.x, this._fwd.z);
+      const outFwdX = fxz2 > 0.05 ? this._fwd.x / fxz2 : Math.sin(this.yaw);
+      const outFwdZ = fxz2 > 0.05 ? this._fwd.z / fxz2 : Math.cos(this.yaw);
+      const outRightX = outFwdZ;
+      const outRightZ = -outFwdX;
+      this.vel.x = outFwdX * this.forwardSpeed + outRightX * this.latSpeed;
+      this.vel.z = outFwdZ * this.forwardSpeed + outRightZ * this.latSpeed;
 
       // Integrate suspension pitch & roll with crisp damping (no ping-pong bounce)
       this.pitchVel = (this.pitchVel + (pitchTorque / Math.max(0.65, s.mass)) * dt) * Math.exp(-9.2 * dt);

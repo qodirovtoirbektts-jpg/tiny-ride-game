@@ -1,7 +1,7 @@
 export const MAX_UPGRADE_LEVEL = 20;
-export const BASE_FUEL_SECONDS = 30.0;
-export const FUEL_SECONDS_PER_LEVEL = 1.5;
-export const FUEL_CAN_INTERVAL_METERS = 180.0;
+export const BASE_FUEL_SECONDS = 65.0;
+export const FUEL_SECONDS_PER_LEVEL = 3.0;
+export const FUEL_CAN_INTERVAL_METERS = 150.0;
 export const CHUNK_LENGTH_METERS = 80.0;
 export const STUCK_WAIT_SECONDS = 5.0;
 export const CAMERA_MODES = ['3D CHASE', 'COCKPIT', 'HOOD CAM'];

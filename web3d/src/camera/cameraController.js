@@ -80,16 +80,16 @@ export class CameraController {
     const speedRatio = Math.min(1.0, Math.abs(physics.forwardSpeed) / 36.0);
 
     if (this.mode === 0) {
-      // Mode 0: 3D Chase / Side-Angled Perspective with dynamic pullback and crash cabin zoom
-      const baseBack = 6.6 + speedRatio * 2.1 + Math.min(2.2, physics.airtime * 1.4);
-      const baseHeight = 2.85 + speedRatio * 0.65 + Math.min(1.4, physics.airtime * 0.9);
-      const baseSide = 2.75 + speedRatio * 0.55;
+      // Mode 0: Steep Elevated Centered Rear-Top Chase looking down over driver, steering wheel & road ahead
+      const baseBack = 4.55 + speedRatio * 0.60 + Math.min(1.4, physics.airtime * 0.85);
+      const baseHeight = 3.15 + speedRatio * 0.30 + Math.min(0.95, physics.airtime * 0.65);
+      const baseSide = 0.0;
 
-      const backDist = THREE.MathUtils.lerp(baseBack, 3.2, this._crashZoom);
-      const heightOff = THREE.MathUtils.lerp(baseHeight, 1.65, this._crashZoom);
-      const sideAngleOffset = THREE.MathUtils.lerp(baseSide, 1.85, this._crashZoom);
-      const lookFwd = THREE.MathUtils.lerp(6.2, 0.45, this._crashZoom);
-      const lookY = THREE.MathUtils.lerp(0.85, 0.92, this._crashZoom);
+      const backDist = THREE.MathUtils.lerp(baseBack, 3.0, this._crashZoom);
+      const heightOff = THREE.MathUtils.lerp(baseHeight, 1.75, this._crashZoom);
+      const sideAngleOffset = THREE.MathUtils.lerp(baseSide, 1.4, this._crashZoom);
+      const lookFwd = THREE.MathUtils.lerp(3.2, 0.35, this._crashZoom);
+      const lookY = THREE.MathUtils.lerp(0.35, 0.92, this._crashZoom);
 
       this._desiredPos.copy(physics.pos)
         .addScaledVector(this._fwd, -backDist)
@@ -112,9 +112,10 @@ export class CameraController {
       this._eyeQuat.multiply(this._quat);
 
       if (!physics.isDriverDead) {
-        // Subtle horizon pitch stabilization when alive so bumps feel intense but readable
+        // Place camera at forward visor edge above windshield bar for clean road & hood sightline
+        this._eyePos.addScaledVector(this._fwd, 0.22).addScaledVector(this._up, -0.02);
         this._euler.setFromQuaternion(this._eyeQuat, 'YXZ');
-        this._euler.x = THREE.MathUtils.clamp(this._euler.x + 0.08, -0.45, 0.45);
+        this._euler.x = THREE.MathUtils.clamp(this._euler.x - 0.08, -0.50, 0.38);
         this._euler.z = THREE.MathUtils.clamp(this._euler.z * 0.72, -0.55, 0.55);
         this._eyeQuat.setFromEuler(this._euler);
       }
@@ -146,7 +147,7 @@ export class CameraController {
     this._updateTargetVectors(physics, model);
 
     // Dynamic FOV rush on acceleration & nitro
-    const targetFov = this.mode === 1 ? 76 : (62 + Math.min(14, Math.abs(physics.forwardSpeed) * 0.34));
+    const targetFov = this.mode === 1 ? 78 : (66 + Math.min(10, Math.abs(physics.forwardSpeed) * 0.26));
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, safeDt * 6);
       this.camera.updateProjectionMatrix();

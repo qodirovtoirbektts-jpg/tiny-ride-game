@@ -3,7 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { VEHICLE_ORDER, getBiomeAtDistance } from './config/catalog.js';
+import { FUEL_CAN_INTERVAL_METERS, VEHICLE_ORDER, getBiomeAtDistance } from './config/catalog.js';
 import { saveManager } from './core/saveManager.js';
 import { backendService } from './core/backendService.js';
 import { webAudio } from './audio/webAudioEngine.js';
@@ -976,7 +976,7 @@ class TinyRide3DApp {
           this._handleNeckSnap(reason, latDir, fwdDir, strength);
         },
         onOutOfFuel: () => {
-          this._finishRun('Tank ran dry — find Fuel cans every 180m!');
+          this._finishRun(`Tank ran dry — find Fuel cans every ${Math.round(FUEL_CAN_INTERVAL_METERS)}m!`);
         },
       });
 
