@@ -688,7 +688,7 @@ class TinyRide3DApp {
     if (this.state === STATE.MENU) return;
     const modeName = this.camCtrl.cycleMode();
     this.ui.setCameraLabel(modeName);
-    this.ui.showToast(`CAMERA: ${modeName}`, '#4fc3f7', 0.9);
+    this.ui.showToast(`KAMERA: ${modeName}`, '#4fc3f7', 0.9);
   }
 
   _togglePause() {
@@ -709,7 +709,7 @@ class TinyRide3DApp {
     this.physics.nudge(this.terrain);
     webAudio.playLanding(6);
     this._vibrate([35]);
-    this.ui.showToast('NUDGED UPRIGHT!', '#66bb6a', 0.9);
+    this.ui.showToast('MASHINA TURGʻIZILDI!', '#66bb6a', 0.9);
   }
 
   _reviveAfterCrash() {
@@ -724,7 +724,7 @@ class TinyRide3DApp {
     this.state = STATE.PLAYING;
     webAudio.setEngineActive(true);
     webAudio.setMusicActive(true, 0.06);
-    this.ui.showToast('BACK ON TRACK!', '#66bb6a', 1.2);
+    this.ui.showToast('YOʻLGA QAYTDINGIZ!', '#66bb6a', 1.2);
   }
 
   _handleNeckSnap(reason, latDir, fwdDir, strength) {
@@ -740,7 +740,7 @@ class TinyRide3DApp {
     this._vibrate([95, 35, 150]);
     this.camCtrl.addShake(0.65, 0.36);
     this.ui.setCrashEffects(true);
-    this.ui.showToast('💀 CRACK! NECK BROKEN!', '#ff5252', 1.45);
+    this.ui.showToast('QARS! BOʻYIN SINDI!', '#ff5252', 1.45);
     this._pendingDeathReason = reason;
   }
 
@@ -1025,7 +1025,7 @@ class TinyRide3DApp {
         }
         this.crashDelayTimer -= rawDt;
         if (this.crashDelayTimer <= 0) {
-          this._finishRun(this._pendingDeathReason || 'FATAL HEAD INJURY');
+          this._finishRun(this._pendingDeathReason || 'Boshdan ogʻir jarohat');
         }
       }
 
@@ -1059,7 +1059,7 @@ class TinyRide3DApp {
           webAudio.playNitro();
           this._vibrate([12]);
           this._nitroHapticTimer = 0.28;
-          this.ui.showToast('⛽ FULL FUEL + NITRO!', '#00e5ff', 1.2);
+          this.ui.showToast('TOʻLA BAK + NITRO!', '#00e5ff', 1.2);
           if (fx !== undefined) {
             for (let k = 0; k < 7; k++) {
               this.clodPool.emit(
@@ -1079,11 +1079,11 @@ class TinyRide3DApp {
         },
         onLowFuel: () => {
           webAudio.playLowFuel();
-          this.ui.showToast('⚠ LOW FUEL!', '#ff7043', 1.1);
+          this.ui.showToast('YOQILGʻI KAM QOLDI!', '#ff7043', 1.1);
         },
         onEngineStop: () => {
           webAudio.playEngineStop();
-          this.ui.showToast('⛽ ENGINE STOPPED — OUT OF FUEL!', '#ff7043', 1.8);
+          this.ui.showToast('DVIGATEL TOʻXTADI — YOQILGʻI TUGADI!', '#ff7043', 1.8);
         },
         onLanding: (impact) => {
           if (impact > 4.2) {
@@ -1100,22 +1100,22 @@ class TinyRide3DApp {
           this._handleNeckSnap(reason, latDir, fwdDir, strength);
         },
         onOutOfFuel: () => {
-          this._finishRun(`Tank ran dry — find Fuel cans every ${Math.round(FUEL_CAN_INTERVAL_METERS)}m!`);
+          this._finishRun(`Yoqilgʻi tugadi — har ${Math.round(FUEL_CAN_INTERVAL_METERS)} m da kanistr bor, ularni oling!`);
         },
       });
 
       const biome = getBiomeAtDistance(this.physics.distanceMeters);
       if (biome.id !== this.lastBiomeId) {
         this.lastBiomeId = biome.id;
-        this.ui.showToast(`🌍 ${biome.name.toUpperCase()}`, '#4fc3f7', 1.5);
+        this.ui.showToast(`${biome.name.toUpperCase()}`, '#4fc3f7', 1.5);
       }
       const tunState = this.terrain.getTunnelState(this.physics.pos.z);
       if (tunState.inside && !this._wasInTunnel) {
         this._wasInTunnel = true;
-        this.ui.showToast(`⛰ TUNNEL (${tunState.length} m) · 🔦 LIGHTS ON`, '#ffca28', 1.55);
+        this.ui.showToast(`TUNNEL (${tunState.length} m) · FARALAR YONDI`, '#ffca28', 1.55);
       } else if (!tunState.inside && this._wasInTunnel) {
         this._wasInTunnel = false;
-        this.ui.showToast('☀ OPEN NATURE', '#81c784', 1.25);
+        this.ui.showToast('OCHIQ JOY', '#81c784', 1.25);
       }
 
       this.terrain.updateAroundZ(this.physics.pos.z);

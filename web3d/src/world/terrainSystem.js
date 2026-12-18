@@ -447,7 +447,7 @@ export class TerrainSystem {
       ctx.font = 'bold 20px Arial, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('NEXT-GEN DIGITAL CREATIONS', w * 0.5, 52);
+      ctx.fillText('TOXA — RAQAMLI LOYIHALAR', w * 0.5, 52);
 
       // Main brand wordmark
       ctx.shadowColor = 'rgba(0, 229, 255, 0.85)';

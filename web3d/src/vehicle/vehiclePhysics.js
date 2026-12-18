@@ -421,8 +421,8 @@ export class VehiclePhysics {
           const completed = Math.max(1, Math.round(Math.abs(this.airPitchAccum) / (Math.PI * 1.8)));
           this.flips += completed;
           this.combo += completed;
-          const pts = 450 * completed * Math.min(4, this.combo);
-          this.score += pts;
+          const ochko = 450 * completed * Math.min(4, this.combo);
+          this.score += ochko;
           if (callbacks.onStunt) callbacks.onStunt(`FLIP x${completed}! +${pts}`, this.combo);
         } else if (this.airtime > 0.85 && Math.abs(this.roll) < 0.25 && Math.abs(this.pitch) < 0.38) {
           this.score += 180;
@@ -841,7 +841,7 @@ export class VehiclePhysics {
       const ov = terrain.overheads[i];
       if (hz >= ov.minZ - 0.25 && hz <= ov.maxZ + 0.25 && hx >= ov.minX && hx <= ov.maxX) {
         if (hy + 0.22 >= ov.minY && hy - 0.18 <= ov.maxY) {
-          this._triggerNeckSnap('OVERHEAD BEAM IMPACT!', Math.sign(this.latSpeed || 1), -1, 1.35, callbacks);
+          this._triggerNeckSnap('Tepadagi toʻsinga urildi', Math.sign(this.latSpeed || 1), -1, 1.35, callbacks);
           this.vel.multiplyScalar(0.32);
           return;
         }
@@ -854,7 +854,7 @@ export class VehiclePhysics {
       this.vel.multiplyScalar(0.45);
       this.vel.y = Math.max(this.vel.y, 2.2);
       const latSign = Math.abs(this.roll) > 0.2 ? Math.sign(this.roll) : (Math.random() > 0.5 ? 1 : -1);
-      this._triggerNeckSnap('ROLLOVER NECK SNAP!', latSign, this.forwardSpeed >= 0 ? 1 : -1, 1.15, callbacks);
+      this._triggerNeckSnap('Mashina agʻdarildi', latSign, this.forwardSpeed >= 0 ? 1 : -1, 1.15, callbacks);
     }
   }
 

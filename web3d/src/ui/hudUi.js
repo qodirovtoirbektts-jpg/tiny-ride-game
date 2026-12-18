@@ -180,8 +180,8 @@ export class HudUi {
     const suspPct = Math.min(100, Math.round(((eff.springStiffness - 450) / 360) * 100));
 
     const onlineText = backendService.isOnline()
-      ? '<span style="color:#66bb6a;">● ONLINE</span>'
-      : '<span style="color:#ffca28;">● LOCAL</span>';
+      ? '<span style="color:#66bb6a;">● ONLAYN</span>'
+      : '<span style="color:#ffca28;">● QURILMADA</span>';
 
     const upgradeCards = UPGRADE_KEYS.map((key) => {
       const meta = UPGRADE_META[key];
@@ -193,8 +193,8 @@ export class HudUi {
         <button class="btn btn-slate interactive" data-upgrade="${key}" ${canBuy ? '' : 'disabled'}
           style="flex-direction:column;gap:4px;padding:8px 6px;border-color:${meta.color}88;">
           <span style="font-size:12px;color:${meta.color};">${meta.title}</span>
-          <span style="font-size:13px;">LVL ${lvl}/${MAX_UPGRADE_LEVEL}</span>
-          <span style="font-size:12px;color:#ffd54f;">${isMax ? 'MAXED' : '🪙 ' + fmtNum(cost)}</span>
+          <span style="font-size:13px;">DARAJA ${lvl}/${MAX_UPGRADE_LEVEL}</span>
+          <span style="font-size:12px;color:#ffd54f;">${isMax ? 'MAKS' : '🪙 ' + fmtNum(cost)}</span>
         </button>
       `;
     }).join('');
@@ -208,7 +208,7 @@ export class HudUi {
               <span style="font-size:11px;font-weight:700;">${onlineText}</span>
             </div>
             <div style="font-size:13px;color:#b0bec5;">
-              Driver: <strong style="color:#fff;">${esc(data.player_name)}</strong> · Best: <strong style="color:#4fc3f7;">${fmtNum(data.best_distance)}m</strong>
+              Haydovchi: <strong style="color:#fff;">${esc(data.player_name)}</strong> · Eng yaxshi: <strong style="color:#4fc3f7;">${fmtNum(data.best_distance)}m</strong>
             </div>
           </div>
 
@@ -217,8 +217,8 @@ export class HudUi {
               <span style="font-size:20px;">🪙</span>
               <strong style="font-size:19px;color:#ffd54f;">${fmtNum(data.coins)}</strong>
             </div>
-            <button id="btn-shop" class="btn btn-gold interactive">SHOP</button>
-            <button id="btn-board" class="btn btn-blue interactive">🏆 TOP</button>
+            <button id="btn-shop" class="btn btn-gold interactive">DOʻKON</button>
+            <button id="btn-board" class="btn btn-blue interactive">🏆 ENG YAXSHI</button>
             <button id="btn-settings" class="btn btn-slate interactive">⚙</button>
           </div>
         </div>
@@ -228,19 +228,19 @@ export class HudUi {
           <div class="panel menu-side interactive">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
               <strong style="font-size:18px;color:${spec.primaryColor};">${esc(spec.name)}</strong>
-              <span style="font-size:11px;padding:3px 8px;border-radius:99px;background:#1c2833;color:#90caf9;">OPEN TOP 3D</span>
+              <span style="font-size:11px;padding:3px 8px;border-radius:99px;background:#1c2833;color:#90caf9;">OCHIQ KUZOV</span>
             </div>
             <div style="font-size:12px;color:#b0bec5;">${esc(spec.feature)}</div>
-            <div style="font-size:11px;color:#cfd8dc;">Top Speed <strong>${Math.round(eff.topSpeed * 3.6)} km/h</strong></div>
+            <div style="font-size:11px;color:#cfd8dc;">Eng yuqori tezlik <strong>${Math.round(eff.topSpeed * 3.6)} km/h</strong></div>
             <div class="stat-bar"><div style="width:${speedPct}%;background:#ff7043;"></div></div>
-            <div style="font-size:11px;color:#cfd8dc;">Engine Torque</div>
+            <div style="font-size:11px;color:#cfd8dc;">Dvigatel kuchi</div>
             <div class="stat-bar"><div style="width:${torquePct}%;background:#ffca28;"></div></div>
-            <div style="font-size:11px;color:#cfd8dc;">Suspension Stiffness (${Math.round(eff.springStiffness)})</div>
+            <div style="font-size:11px;color:#cfd8dc;">Amortizator qattiqligi (${Math.round(eff.springStiffness)})</div>
             <div class="stat-bar"><div style="width:${suspPct}%;background:#42a5f5;"></div></div>
             ${
               unlocked
-                ? `<div style="margin-top:4px;font-size:12px;color:#66bb6a;font-weight:700;">✓ GARAGE READY — CONVERTIBLE ROADSTER</div>`
-                : `<button id="btn-unlock-car" class="btn btn-gold interactive" style="margin-top:6px;" ${data.coins >= spec.cost ? '' : 'disabled'}>UNLOCK FOR 🪙 ${fmtNum(spec.cost)}</button>`
+                ? `<div style="margin-top:4px;font-size:12px;color:#66bb6a;font-weight:700;">✓ GARAJ TAYYOR</div>`
+                : `<button id="btn-unlock-car" class="btn btn-gold interactive" style="margin-top:6px;" ${data.coins >= spec.cost ? '' : 'disabled'}>OCHISH: 🪙 ${fmtNum(spec.cost)}</button>`
             }
           </div>
           <button id="btn-next-car" class="btn btn-slate interactive" style="font-size:26px;">▶</button>
@@ -250,7 +250,7 @@ export class HudUi {
           <div class="upgrade-grid">
             ${upgradeCards}
             <button id="btn-play" class="btn ${unlocked ? 'btn-green' : 'btn-gold'} interactive" style="font-size:20px;padding:10px 26px;">
-              ${unlocked ? 'RACE 3D ▶' : `BUY 🪙 ${fmtNum(spec.cost)}`}
+              ${unlocked ? 'POYGA ▶' : `SOTIB OLISH 🪙 ${fmtNum(spec.cost)}`}
             </button>
           </div>
         </div>
@@ -314,14 +314,14 @@ export class HudUi {
           </div>
           <div style="display:flex;gap:12px;font-size:12px;color:#b0bec5;">
             <span id="hud-biome">Green Valley</span>
-            <span id="hud-score">Score: 0</span>
-            <span id="hud-flips">Flips: 0</span>
+            <span id="hud-score">Ochko: 0</span>
+            <span id="hud-flips">Aylanish: 0</span>
           </div>
         </div>
 
         <div class="panel hud-pill" style="align-items:center;">
           <div style="display:flex;align-items:center;gap:8px;width:100%;justify-content:space-between;">
-            <span style="font-size:12px;font-weight:800;color:#cfd8dc;">⛽ FUEL</span>
+            <span style="font-size:12px;font-weight:800;color:#cfd8dc;">⛽ YOQILGʻI</span>
             <span id="hud-tunnel-badge" style="font-size:11px;font-weight:900;color:#ffca28;display:none;"></span>
             <span id="hud-nitro" style="font-size:11px;font-weight:900;color:#00e5ff;display:none;">⚡ NITRO!</span>
           </div>
@@ -337,18 +337,18 @@ export class HudUi {
       <div class="hud-center-banner">
         <div id="hud-countdown" class="countdown-text" style="display:none;"></div>
         <div id="hud-toast" class="toast-text" style="display:none;"></div>
-        <button id="btn-nudge" class="btn btn-gold interactive" style="display:none;">STUCK? NUDGE UPRIGHT</button>
+        <button id="btn-nudge" class="btn btn-gold interactive" style="display:none;">QOTIB QOLDINGIZMI? TURGʻIZISH</button>
       </div>
 
       <div class="controls-row">
         <div class="steer-cluster">
           <button id="btn-left" class="btn btn-slate steer-btn interactive">◀</button>
           <button id="btn-right" class="btn btn-slate steer-btn interactive">▶</button>
-          <button id="btn-horn" class="btn btn-gold horn-btn interactive">📣 HORN<br><span style="font-size:10px;opacity:0.85;">[H]</span></button>
+          <button id="btn-horn" class="btn btn-gold horn-btn interactive">📣 SIGNAL<br><span style="font-size:10px;opacity:0.85;">[H]</span></button>
         </div>
         <div class="pedal-cluster">
-          <button id="btn-brake" class="btn btn-red pedal-btn interactive">BRAKE<br><span style="font-size:11px;opacity:0.85;">[S / ▼]</span></button>
-          <button id="btn-gas" class="btn btn-green pedal-btn interactive">GAS<br><span style="font-size:11px;opacity:0.85;">[W / ▲]</span></button>
+          <button id="btn-brake" class="btn btn-red pedal-btn interactive">TORMOZ<br><span style="font-size:11px;opacity:0.85;">[S / ▼]</span></button>
+          <button id="btn-gas" class="btn btn-green pedal-btn interactive">GAZ<br><span style="font-size:11px;opacity:0.85;">[W / ▲]</span></button>
         </div>
       </div>
     `;
@@ -446,8 +446,8 @@ export class HudUi {
     h.speed.textContent = `${Math.round(Math.abs(physics.forwardSpeed) * 3.6)} km/h`;
     h.coins.textContent = `🪙 ${fmtNum(saveManager.data.coins)} (+${fmtNum(runCoins)})`;
     h.biome.textContent = biome.name;
-    h.score.textContent = `Score: ${fmtNum(physics.score)}`;
-    h.flips.textContent = `Flips: ${physics.flips}`;
+    h.score.textContent = `Ochko: ${fmtNum(physics.score)}`;
+    h.flips.textContent = `Aylanish: ${physics.flips}`;
     if (h.tunnelBadge) {
       if (tunnelState?.inside) {
         h.tunnelBadge.style.display = 'inline';
@@ -486,11 +486,11 @@ export class HudUi {
     wrap.id = 'active-modal';
     wrap.innerHTML = `
       <div class="panel modal-card">
-        <h2 style="margin:0;text-align:center;color:#ffd54f;">RACE PAUSED</h2>
-        <div style="text-align:center;font-size:13px;color:#b0bec5;">Press <strong>C</strong> to cycle Camera Modes anytime</div>
-        <button id="m-resume" class="btn btn-green">▶ RESUME</button>
-        <button id="m-restart" class="btn btn-gold">↻ RESTART TRACK</button>
-        <button id="m-garage" class="btn btn-slate">🏠 BACK TO GARAGE</button>
+        <h2 style="margin:0;text-align:center;color:#ffd54f;">PAUZA</h2>
+        <div style="text-align:center;font-size:13px;color:#b0bec5;"><strong>C</strong> tugmasi — kamerani almashtirish</div>
+        <button id="m-resume" class="btn btn-green">▶ DAVOM ETISH</button>
+        <button id="m-restart" class="btn btn-gold">↻ TRASSANI QAYTA BOSHLASH</button>
+        <button id="m-garage" class="btn btn-slate">🏠 GARAJGA QAYTISH</button>
       </div>
     `;
     this.root.appendChild(wrap);
@@ -505,9 +505,9 @@ export class HudUi {
     const wrap = document.createElement('div');
     wrap.className = 'modal-backdrop interactive';
     wrap.id = 'active-modal';
-    const isNeck = summary.reason.includes('NECK') || summary.reason.includes('OVERHEAD');
+    const isNeck = !/yoqilgʻi/i.test(summary.reason);
     const titleColor = isNeck ? '#ff5252' : '#ffd54f';
-    const titleText = isNeck ? '💀 DRIVER DOWN — NECK BROKEN!' : '⛽ OUT OF FUEL';
+    const titleText = isNeck ? 'HAYDOVCHI JAROHAT OLDI' : 'YOQILGʻI TUGADI';
     const canReviveCoins = !summary.revivedOnce && saveManager.data.coins >= 250;
 
     wrap.innerHTML = `
@@ -515,19 +515,19 @@ export class HudUi {
         <h2 style="margin:0;text-align:center;color:${titleColor};">${titleText}</h2>
         <div style="text-align:center;font-size:13px;color:#cfd8dc;">${esc(summary.reason)}</div>
         <div class="panel" style="padding:12px;display:grid;grid-template-columns:repeat(2,1fr);gap:10px;text-align:center;">
-          <div><div style="font-size:11px;color:#90a4ae;">DISTANCE</div><strong style="font-size:20px;color:#4fc3f7;">${fmtNum(summary.distance)} m</strong></div>
-          <div><div style="font-size:11px;color:#90a4ae;">SCORE</div><strong style="font-size:20px;color:#ffd54f;">${fmtNum(summary.score)}</strong></div>
-          <div><div style="font-size:11px;color:#90a4ae;">FLIPS</div><strong style="font-size:18px;">${summary.flips}</strong></div>
-          <div><div style="font-size:11px;color:#90a4ae;">COINS EARNED</div><strong style="font-size:18px;color:#fff176;">+${fmtNum(summary.runCoins)}</strong></div>
+          <div><div style="font-size:11px;color:#90a4ae;">MASOFA</div><strong style="font-size:20px;color:#4fc3f7;">${fmtNum(summary.distance)} m</strong></div>
+          <div><div style="font-size:11px;color:#90a4ae;">OCHKO</div><strong style="font-size:20px;color:#ffd54f;">${fmtNum(summary.score)}</strong></div>
+          <div><div style="font-size:11px;color:#90a4ae;">AYLANISHLAR</div><strong style="font-size:18px;">${summary.flips}</strong></div>
+          <div><div style="font-size:11px;color:#90a4ae;">YIGʻILGAN TANGALAR</div><strong style="font-size:18px;color:#fff176;">+${fmtNum(summary.runCoins)}</strong></div>
         </div>
-        ${summary.isNewRecord ? `<div style="text-align:center;color:#66bb6a;font-weight:900;">🏆 NEW PERSONAL BEST DISTANCE!</div>` : ''}
+        ${summary.isNewRecord ? `<div style="text-align:center;color:#66bb6a;font-weight:900;">🏆 YANGI SHAXSIY REKORD!</div>` : ''}
         ${
           !summary.revivedOnce
-            ? `<button id="m-revive" class="btn btn-purple" ${canReviveCoins ? '' : ''}>🚑 REVIVE DRIVER (${saveManager.data.no_ads ? 'FREE NO-ADS' : '🪙 250'})</button>`
+            ? `<button id="m-revive" class="btn btn-purple" ${canReviveCoins ? '' : ''}>QAYTA TIRILTIRISH (${saveManager.data.no_ads ? 'BEPUL' : '🪙 250'})</button>`
             : ''
         }
-        <button id="m-again" class="btn btn-green">↻ RACE AGAIN [R]</button>
-        <button id="m-garage" class="btn btn-slate">🏠 GARAGE & UPGRADES</button>
+        <button id="m-again" class="btn btn-green">↻ QAYTA BOSHLASH [R]</button>
+        <button id="m-garage" class="btn btn-slate">🏠 GARAJ VA YAXSHILASH</button>
       </div>
     `;
     this.root.appendChild(wrap);
@@ -562,17 +562,17 @@ export class HudUi {
     wrap.innerHTML = `
       <div class="panel modal-card">
         <div style="display:flex;justify-content:space-between;align-items:center;">
-          <h2 style="margin:0;color:#ffd54f;">COIN SHOP</h2>
+          <h2 style="margin:0;color:#ffd54f;">TANGALAR DOʻKONI</h2>
           <strong>🪙 ${fmtNum(saveManager.data.coins)}</strong>
         </div>
-        <button id="s-free" class="btn btn-purple">📺 BONUS GIFT (+🪙 ${SHOP_FREE_AD_COINS})</button>
+        <button id="s-free" class="btn btn-purple">📺 BONUS (+🪙 ${SHOP_FREE_AD_COINS})</button>
         ${
           saveManager.data.no_ads
-            ? `<div style="text-align:center;color:#66bb6a;font-weight:800;">✓ NO-ADS VIP ACTIVE</div>`
-            : `<button id="s-noads" class="btn btn-blue">🛡 UNLOCK VIP NO-ADS (${SHOP_NO_ADS_PRICE})</button>`
+            ? `<div style="text-align:center;color:#66bb6a;font-weight:800;">✓ REKLAMASIZ REJIM YOQILGAN</div>`
+            : `<button id="s-noads" class="btn btn-blue">🛡 REKLAMASIZ REJIM (${SHOP_NO_ADS_PRICE})</button>`
         }
         ${packsHtml}
-        <button id="s-close" class="btn btn-slate">CLOSE</button>
+        <button id="s-close" class="btn btn-slate">YOPISH</button>
       </div>
     `;
     this.root.appendChild(wrap);
@@ -622,12 +622,12 @@ export class HudUi {
     wrap.id = 'active-modal';
     wrap.innerHTML = `
       <div class="panel modal-card">
-        <h2 style="margin:0;color:#4fc3f7;">🏆 GLOBAL LEADERBOARD</h2>
+        <h2 style="margin:0;color:#4fc3f7;">🏆 REYTING</h2>
         <div style="display:flex;gap:8px;">
           ${tracks.map((t) => `<button data-track="${t.id}" class="btn ${t.id === activeTrack ? 'btn-blue' : 'btn-slate'}" style="flex:1;min-height:48px;font-size:13px;">${t.label}</button>`).join('')}
         </div>
-        <div id="lb-body" style="min-height:160px;font-size:14px;color:#cfd8dc;">Loading live records...</div>
-        <button id="lb-close" class="btn btn-slate">CLOSE</button>
+        <div id="lb-body" style="min-height:160px;font-size:14px;color:#cfd8dc;">Natijalar yuklanmoqda…</div>
+        <button id="lb-close" class="btn btn-slate">YOPISH</button>
       </div>
     `;
     this.root.appendChild(wrap);
@@ -643,7 +643,7 @@ export class HudUi {
     const body = wrap.querySelector('#lb-body');
     if (!body) return;
     if (!rows || !rows.length) {
-      body.innerHTML = `<div style="padding:20px;text-align:center;">No runs yet on ${esc(activeTrack)} — be the first!</div>`;
+      body.innerHTML = `<div style="padding:20px;text-align:center;">${esc(activeTrack)} trassasida hali natija yoʻq — birinchi boʻling!</div>`;
       return;
     }
     const onlineLabel = backendService.isConfigured() && backendService.isOnline()
@@ -656,7 +656,7 @@ export class HudUi {
       ${rows.slice(0, 10).map((r, i) => `
         <div style="display:flex;justify-content:space-between;padding:7px 10px;border-radius:8px;background:${i % 2 === 0 ? 'rgba(255,255,255,0.05)' : 'transparent'};">
           <span><strong>#${i + 1}</strong> ${esc(r.username || 'Racer')} (${esc(r.vehicle_used || 'buggy')})</span>
-          <span style="color:#ffd54f;"><strong>${fmtNum(r.best_distance || 0)}m</strong> · ${fmtNum(r.best_score || 0)} pts</span>
+          <span style="color:#ffd54f;"><strong>${fmtNum(r.best_distance || 0)}m</strong> · ${fmtNum(r.best_score || 0)} ochko</span>
         </div>
       `).join('')}
     `;
@@ -670,22 +670,22 @@ export class HudUi {
     const d = saveManager.data;
     wrap.innerHTML = `
       <div class="panel modal-card">
-        <h2 style="margin:0;color:#cfd8dc;">⚙ SETTINGS & PROFILE</h2>
+        <h2 style="margin:0;color:#cfd8dc;">⚙ SOZLAMALAR</h2>
         <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;">
           Driver Display Name
           <input id="set-name" type="text" maxlength="16" value="${esc(d.player_name)}"
             style="padding:10px 12px;border-radius:10px;border:2px solid #455a64;background:#0e151d;color:#fff;font-size:15px;" />
         </label>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
-          <button id="set-sfx" class="btn ${d.settings.sfx ? 'btn-green' : 'btn-slate'}" style="flex:1;">SOUND & ENGINE: ${d.settings.sfx ? 'ON' : 'OFF'}</button>
-          <button id="set-music" class="btn ${d.settings.music ? 'btn-green' : 'btn-slate'}" style="flex:1;">MUSIC: ${d.settings.music ? 'ON' : 'OFF'}</button>
-          <button id="set-vib" class="btn ${d.settings.vibration ? 'btn-green' : 'btn-slate'}" style="flex:1;">HAPTIC: ${d.settings.vibration ? 'ON' : 'OFF'}</button>
+          <button id="set-sfx" class="btn ${d.settings.sfx ? 'btn-green' : 'btn-slate'}" style="flex:1;">OVOZLAR: ${d.settings.sfx ? 'YONIQ' : 'OʻCHIQ'}</button>
+          <button id="set-music" class="btn ${d.settings.music ? 'btn-green' : 'btn-slate'}" style="flex:1;">MUSIQA: ${d.settings.music ? 'YONIQ' : 'OʻCHIQ'}</button>
+          <button id="set-vib" class="btn ${d.settings.vibration ? 'btn-green' : 'btn-slate'}" style="flex:1;">TEBRANISH: ${d.settings.vibration ? 'YONIQ' : 'OʻCHIQ'}</button>
         </div>
         <div style="font-size:12px;color:#90a4ae;">
-          Controls: <strong>W/▲</strong> Gas · <strong>S/▼</strong> Brake · <strong>A/D</strong> Steer · <strong>C</strong> Camera Mode
-          · <a href="privacy.html" target="_blank" style="color:#4fc3f7;">Privacy Policy</a>
+          Controls: <strong>W/▲</strong> Gaz · <strong>S/▼</strong> Tormoz · <strong>A/D</strong> Rul · <strong>C</strong> Camera Mode
+          · <a href="privacy.html" target="_blank" style="color:#4fc3f7;">Maxfiylik siyosati</a>
         </div>
-        <button id="set-save" class="btn btn-blue">SAVE & CLOSE</button>
+        <button id="set-save" class="btn btn-blue">SAQLASH VA YOPISH</button>
       </div>
     `;
     this.root.appendChild(wrap);

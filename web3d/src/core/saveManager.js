@@ -24,7 +24,7 @@ function defaultState() {
   }
   return {
     player_uuid: uuid,
-    player_name: `Racer_${Math.floor(100 + Math.random() * 899)}`,
+    player_name: `Poygachi_${Math.floor(100 + Math.random() * 899)}`,
     coins: 0,
     selected_vehicle: 'buggy',
     unlocked_vehicles: ['buggy'],

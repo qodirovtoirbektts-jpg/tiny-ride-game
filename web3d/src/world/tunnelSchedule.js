@@ -9,7 +9,7 @@ export const TUNNEL_PORTAL_CLEARANCE = 5.95;
 export const TUNNEL_VARIANTS = [
   {
     id: 0,
-    name: 'Concrete Mountain Vault',
+    name: 'Beton togʻ tunneli',
     lampColor: '#ffcb77',
     nicheColor: '#ff8a3d',
     wallTint: '#7a7e85',
@@ -18,7 +18,7 @@ export const TUNNEL_VARIANTS = [
   },
   {
     id: 1,
-    name: 'Granite Mine Bore',
+    name: 'Granit kon yoʻli',
     lampColor: '#c9ecff',
     nicheColor: '#ffab40',
     wallTint: '#6a625c',
@@ -27,7 +27,7 @@ export const TUNNEL_VARIANTS = [
   },
   {
     id: 2,
-    name: 'Expressway Concrete Bore',
+    name: 'Avtomagistral tunneli',
     lampColor: '#eef7ff',
     nicheColor: '#40c4ff',
     wallTint: '#8e969e',
