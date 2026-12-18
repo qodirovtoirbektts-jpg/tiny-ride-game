@@ -3,7 +3,7 @@
   "framework": null,
   "installCommand": "npm --prefix web3d ci",
   "buildCommand": "npm --prefix web3d run build",
-  "outputDirectory": "web3d/dist",
+  "outputDirectory": "build/web",
   "headers": [
     {
       "source": "/assets/(.*)",

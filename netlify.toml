@@ -1,7 +1,7 @@
 [build]
   base = "web3d"
   command = "npm ci && npm run build"
-  publish = "dist"
+  publish = "../build/web"
 
 [[headers]]
   for = "/assets/*"

@@ -17,7 +17,7 @@ Oʻyin brauzerda ishlaydi (Three.js). Repo ichida Godot versiyasi ham bor (`proj
 cd web3d
 npm install
 npm run dev      # http://localhost:5173
-npm run build    # web3d/dist
+npm run build    # build/web papkasiga
 ```
 
 ## Joylash
